@@ -28,8 +28,8 @@ The **Community Renewable Energy Awareness and Management Portal** spreads aware
 
 ### 3. Solar & Energy Savings Calculator
 - **Dynamic Interactive Inputs**:
-  - Monthly electricity bill amount ($/₹)
-  - Electricity tariff rate ($/kWh)
+  - Monthly electricity bill amount (₹ / INR)
+  - Electricity tariff rate (₹/kWh)
   - Available unshaded roof area (sq. ft.)
   - Daily peak sunlight hours
   - Target offset percentage (50%, 75%, 100% net zero, 120%)
@@ -58,7 +58,7 @@ The **Community Renewable Energy Awareness and Management Portal** spreads aware
 - **Community Proposals**: Registered users can submit proposals for new community clean energy projects.
 
 ### 6. Analytics Dashboard
-- **Executive KPI Cards**: Total registered users, active renewable projects, annual clean generation (MWh), community bill savings ($), and CO₂ offset (Tons).
+- **Executive KPI Cards**: Total registered users, active renewable projects, annual clean generation (MWh), community bill savings (₹), and CO₂ offset (Tons).
 - **Chart.js Visualizations**:
   - *Generation Mix Donut Chart*: Solar, Wind, Hydro, and Biomass breakdown.
   - *12-Month Generation & Savings Trend Chart*: Dual-axis chart displaying monthly power generation and financial savings.

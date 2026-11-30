@@ -1,15 +1,24 @@
 import sys
 import os
 
-# Ensure backend directory is in python search path
+# Ensure project directories are in python search path
 CURRENT_DIR = os.path.abspath(os.path.dirname(__file__))
-PROJECT_ROOT = os.path.dirname(CURRENT_DIR)
+if os.path.basename(CURRENT_DIR).lower() == 'backend':
+    PROJECT_ROOT = os.path.dirname(CURRENT_DIR)
+else:
+    PROJECT_ROOT = CURRENT_DIR
+
+BACKEND_DIR = os.path.join(PROJECT_ROOT, 'backend')
 if CURRENT_DIR not in sys.path:
     sys.path.insert(0, CURRENT_DIR)
 if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
+if os.path.isdir(BACKEND_DIR) and BACKEND_DIR not in sys.path:
+    sys.path.insert(0, BACKEND_DIR)
 
 import py_loader
+import math
+import time
 import re
 from datetime import datetime, timezone
 from functools import wraps
@@ -17,11 +26,647 @@ from flask import (
     Flask, render_template, request, redirect, url_for,
     flash, session, jsonify, g, abort
 )
+from sqlalchemy import inspect, text
 from config import Config
 from models import (
     db, User, Project, CommunityPost, PostComment,
     SavedCalculation, FeedbackMessage, EnergyTip, EducationalArticle
 )
+
+
+def _ensure_saved_calculation_columns():
+    """Add new multi-source columns to existing saved_calculations tables if missing."""
+    inspector = inspect(db.engine)
+    if 'saved_calculations' not in inspector.get_table_names():
+        return
+    existing_cols = {col['name'] for col in inspector.get_columns('saved_calculations')}
+    migrations = []
+    if 'energy_source' not in existing_cols:
+        migrations.append("ALTER TABLE saved_calculations ADD COLUMN energy_source VARCHAR(30) DEFAULT 'Solar'")
+    if 'source_details' not in existing_cols:
+        migrations.append("ALTER TABLE saved_calculations ADD COLUMN source_details VARCHAR(255) NULL")
+    for stmt in migrations:
+        db.session.execute(text(stmt))
+    if migrations:
+        db.session.commit()
+
+
+def _build_projection_25yr(annual_kwh, tariff_rate, annual_savings):
+    """Build 25-year cumulative savings projection with 3% annual utility escalation."""
+    projection = []
+    curr_savings_accum = 0.0
+    curr_nosolar_accum = 0.0
+    rate_factor = 1.0
+    for yr in range(1, 26):
+        rate_factor *= 1.03
+        curr_nosolar_accum += (annual_kwh * tariff_rate * rate_factor)
+        curr_savings_accum += (annual_savings * rate_factor)
+        if yr in (1, 5, 10, 15, 20, 25):
+            projection.append({
+                'year': yr,
+                'cumulative_savings': round(curr_savings_accum, 0),
+                'cost_without_solar': round(curr_nosolar_accum, 0)
+            })
+    return projection
+
+
+def _calculate_source_metrics(
+    source_key, label, recommended_kw, annual_generation_kwh,
+    monthly_bill, annual_kwh, tariff_rate,
+    cost_per_watt, incentive_rate, co2_kg_per_kwh,
+    capacity_factor_pct, unit_summary, feasible, feasibility_message,
+    extra_fields=None
+):
+    """Compute unified financial, environmental, and 25-year metrics for any energy source in INR."""
+    monthly_generation_kwh = round(annual_generation_kwh / 12.0, 1)
+    monthly_value = monthly_generation_kwh * tariff_rate
+    min_grid_fee = min(150.0, max(50.0, round(monthly_bill * 0.05, 2))) if tariff_rate >= 1.0 else min(12.0, round(monthly_bill * 0.1, 2))
+    new_monthly_bill = max(min_grid_fee, round(monthly_bill - monthly_value, 2))
+    monthly_savings = max(0.0, round(monthly_bill - new_monthly_bill, 2))
+    annual_savings = round(monthly_savings * 12.0, 2)
+
+    gross_cost = recommended_kw * 1000.0 * cost_per_watt
+    subsidy_amount = round(gross_cost * incentive_rate, 0)
+    net_system_cost = round(gross_cost - subsidy_amount, 0)
+    payback_years = round(net_system_cost / annual_savings, 1) if annual_savings > 0 else 0.0
+
+    # Levelized Cost of Energy (LCOE) per unit / kWh over 25 years
+    lifetime_generation_kwh = round(annual_generation_kwh * 25.0, 1)
+    lcoe_per_kwh = round(net_system_cost / max(1.0, lifetime_generation_kwh), 2)
+    unit_cost_savings_pct = round(max(0.0, ((tariff_rate - lcoe_per_kwh) / max(0.01, tariff_rate)) * 100.0), 1)
+    lifetime_savings = round(annual_savings * 25.0, 2)
+    lifetime_net_profit = round(lifetime_savings - net_system_cost, 2)
+    roi_pct = round((lifetime_net_profit / max(1.0, net_system_cost)) * 100.0, 1)
+
+    daily_generation_kwh = round(annual_generation_kwh / 365.0, 1)
+    coverage_pct = round((annual_generation_kwh / max(1.0, annual_kwh)) * 100.0, 1)
+
+    annual_co2_saved_tons = round(annual_generation_kwh * (co2_kg_per_kwh / 1000.0), 2)
+    trees_equivalent = int(round(annual_co2_saved_tons * 1000.0 / 21.77))
+    car_miles_avoided = int(round(annual_co2_saved_tons * 2480.0))
+
+    result = {
+        'source': source_key,
+        'label': label,
+        'recommended_kw': recommended_kw,
+        'capacity_factor_pct': capacity_factor_pct,
+        'unit_summary': unit_summary,
+        'feasible': feasible,
+        'feasibility_message': feasibility_message,
+        'daily_generation': daily_generation_kwh,
+        'monthly_generation': monthly_generation_kwh,
+        'annual_generation': round(annual_generation_kwh, 1),
+        'lifetime_generation': lifetime_generation_kwh,
+        'coverage_pct': coverage_pct,
+        'new_monthly_bill': new_monthly_bill,
+        'monthly_savings': monthly_savings,
+        'annual_savings': annual_savings,
+        'gross_cost': round(gross_cost, 0),
+        'subsidy_amount': subsidy_amount,
+        'net_system_cost': net_system_cost,
+        'payback_years': payback_years,
+        'lcoe_per_kwh': lcoe_per_kwh,
+        'unit_cost_savings_pct': unit_cost_savings_pct,
+        'lifetime_savings': lifetime_savings,
+        'lifetime_net_profit': lifetime_net_profit,
+        'roi_pct': roi_pct,
+        'annual_co2_saved_tons': annual_co2_saved_tons,
+        'trees_equivalent': trees_equivalent,
+        'car_miles_avoided': car_miles_avoided,
+        'projection_25yr': _build_projection_25yr(annual_kwh, tariff_rate, annual_savings),
+    }
+    if extra_fields:
+        result.update(extra_fields)
+    return result
+
+
+def compute_all_energy_sources(data):
+    """Calculate renewable energy sizing and savings across Solar, Wind, Hydro, and Biomass."""
+    # Monthly bill in INR: defaults to ₹3,000, accepts custom input
+    monthly_bill = max(10.0, float(data.get('monthly_bill', 3000.0)))
+    # Tariff rate in INR/kWh: defaults to ₹7.50 / kWh, supports any rate
+    tariff_rate = max(0.04, min(100.0, float(data.get('tariff_rate', 7.50))))
+    offset_pct = max(0.2, min(2.0, float(data.get('offset_percentage', 100.0)) / 100.0))
+
+    # Source-specific parameters with sensible defaults
+    sunlight_hours = max(2.5, min(8.0, float(data.get('sunlight_hours', 5.0))))
+    roof_area = max(50.0, float(data.get('roof_area', 500.0)))
+    panel_wattage = max(250, min(700, int(data.get('panel_wattage', 400))))
+
+    wind_speed = max(3.0, min(15.0, float(data.get('wind_speed', 6.0))))
+    rotor_diameter = max(2.0, min(30.0, float(data.get('rotor_diameter', 6.0))))
+
+    water_flow = max(5.0, min(1000.0, float(data.get('water_flow', 45.0))))  # L/s
+    hydro_head = max(2.0, min(150.0, float(data.get('hydro_head', 12.0))))  # meters
+
+    daily_feedstock = max(5.0, min(2000.0, float(data.get('daily_feedstock', 50.0))))  # kg/day
+    feedstock_type = str(data.get('feedstock_type', 'agricultural')).strip().lower()
+    feedstock_yields = {
+        'agricultural': ('Crop & Agri Residue', 0.42),
+        'manure': ('Livestock Manure', 0.30),
+        'food_waste': ('Food & Organic Waste', 0.50),
+    }
+    feedstock_label, biogas_m3_per_kg = feedstock_yields.get(
+        feedstock_type, feedstock_yields['agricultural']
+    )
+
+    monthly_kwh = monthly_bill / tariff_rate
+    annual_kwh = monthly_kwh * 12.0
+    daily_kwh = monthly_kwh / 30.0
+    target_annual_kwh = annual_kwh * offset_pct
+
+    # Indian benchmark costs in INR (₹/Watt).
+    # If legacy USD values provided (<1.0 tariff), scale accordingly.
+    is_legacy_usd = tariff_rate < 1.0
+    solar_cost_per_watt = 2.80 if is_legacy_usd else 55.0  # ₹55/W benchmark in India
+    wind_cost_per_watt = 3.20 if is_legacy_usd else 65.0   # ₹65/W
+    hydro_cost_per_watt = 3.50 if is_legacy_usd else 75.0  # ₹75/W
+    biomass_cost_per_watt = 3.80 if is_legacy_usd else 80.0 # ₹80/W
+
+    # 1. Solar Photovoltaic for House
+    solar_pr = 0.78
+    solar_kw = max(0.5, round(target_annual_kwh / (sunlight_hours * 365.0 * solar_pr), 2))
+    solar_annual_gen = round(solar_kw * sunlight_hours * 365.0 * solar_pr, 1)
+    solar_monthly_gen = round(solar_annual_gen / 12.0, 1)
+    solar_daily_gen = round(solar_annual_gen / 365.0, 1)
+    solar_lifetime_gen = round(solar_annual_gen * 25.0, 1)
+
+    # Panels built per house
+    panels_count = max(1, int(round((solar_kw * 1000.0) / panel_wattage)))
+    actual_built_kw = round((panels_count * panel_wattage) / 1000.0, 2)
+    required_roof_area = round(solar_kw * 75.0, 1)
+    solar_feasible = roof_area >= required_roof_area
+    solar_cf = round((sunlight_hours * solar_pr / 24.0) * 100.0, 1)
+
+    # Solar cost and Indian PM Surya Ghar subsidy
+    gross_solar_cost = round(solar_kw * 1000.0 * solar_cost_per_watt, 0)
+    if is_legacy_usd:
+        solar_subsidy = round(gross_solar_cost * 0.30, 0)
+    else:
+        # PM Surya Ghar Muft Bijli Yojana subsidy slab:
+        if solar_kw <= 1.2:
+            solar_subsidy = min(gross_solar_cost * 0.6, 30000.0)
+        elif solar_kw <= 2.2:
+            solar_subsidy = min(gross_solar_cost * 0.5, 60000.0)
+        else:
+            solar_subsidy = min(gross_solar_cost * 0.4, 78000.0)
+
+    net_solar_cost = max(100.0, gross_solar_cost - solar_subsidy)
+    solar_lcoe = round(net_solar_cost / max(1.0, solar_lifetime_gen), 2)
+    solar_unit_savings_pct = round(max(0.0, ((tariff_rate - solar_lcoe) / max(0.01, tariff_rate)) * 100.0), 1)
+
+    solar = _calculate_source_metrics(
+        source_key='solar',
+        label='Solar Energy',
+        recommended_kw=solar_kw,
+        annual_generation_kwh=solar_annual_gen,
+        monthly_bill=monthly_bill,
+        annual_kwh=annual_kwh,
+        tariff_rate=tariff_rate,
+        cost_per_watt=solar_cost_per_watt,
+        incentive_rate=round(solar_subsidy / max(1.0, gross_solar_cost), 2),
+        co2_kg_per_kwh=0.820 if not is_legacy_usd else 0.709,
+        capacity_factor_pct=solar_cf,
+        unit_summary=f"{panels_count} Panels ({panel_wattage}W)",
+        feasible=solar_feasible,
+        feasibility_message=(
+            f"Roof space is adequate (Needs ~{required_roof_area} sq.ft, Available: {int(round(roof_area))} sq.ft)"
+            if solar_feasible else
+            f"Space tight: Needs ~{required_roof_area} sq.ft (Available: {int(round(roof_area))} sq.ft)"
+        ),
+        extra_fields={
+            'panels_count': panels_count,
+            'panel_wattage': panel_wattage,
+            'actual_built_kw': actual_built_kw,
+            'required_roof_area': required_roof_area,
+            'roof_adequate': solar_feasible,
+            'daily_solar_generation': solar_daily_gen,
+            'monthly_solar_generation': solar_monthly_gen,
+            'annual_solar_generation': solar_annual_gen,
+            'lifetime_solar_generation': solar_lifetime_gen,
+            'solar_coverage_pct': round((solar_annual_gen / max(1.0, annual_kwh)) * 100.0, 1),
+            'solar_lcoe_per_kwh': solar_lcoe,
+            'solar_cost_per_unit_savings_pct': solar_unit_savings_pct,
+            'solar_subsidy': solar_subsidy,
+            'gross_solar_cost': gross_solar_cost,
+            'net_solar_cost': net_solar_cost,
+        }
+    )
+
+    # 2. Wind Energy
+    wind_cf = min(0.48, max(0.12, 0.055 * (wind_speed - 1.5)))
+    wind_kw = max(0.5, round(target_annual_kwh / (8760.0 * wind_cf), 2))
+    wind_annual_gen = round(wind_kw * 8760.0 * wind_cf, 1)
+    swept_area = math.pi * ((rotor_diameter / 2.0) ** 2)
+    single_turbine_avg_kw = (0.5 * 1.225 * swept_area * (wind_speed ** 3) * 1.91 * 0.34) / 1000.0
+    single_turbine_annual_kwh = single_turbine_avg_kw * 8760.0
+    turbines_needed = max(1, int(math.ceil(target_annual_kwh / max(100.0, single_turbine_annual_kwh))))
+    wind_feasible = (wind_speed >= 4.5 and turbines_needed <= 2)
+    wind = _calculate_source_metrics(
+        source_key='wind',
+        label='Wind Energy',
+        recommended_kw=wind_kw,
+        annual_generation_kwh=wind_annual_gen,
+        monthly_bill=monthly_bill,
+        annual_kwh=annual_kwh,
+        tariff_rate=tariff_rate,
+        cost_per_watt=wind_cost_per_watt,
+        incentive_rate=0.30,
+        co2_kg_per_kwh=0.820 if not is_legacy_usd else 0.709,
+        capacity_factor_pct=round(wind_cf * 100.0, 1),
+        unit_summary=f"{turbines_needed} Turbine(s) ({rotor_diameter:.1f}m Rotor)",
+        feasible=wind_feasible,
+        feasibility_message=(
+            f"Good wind resource ({wind_speed:.1f} m/s): {turbines_needed} turbine(s) with {rotor_diameter:.1f}m rotor meets target"
+            if wind_feasible else
+            f"Low wind ({wind_speed:.1f} m/s) or larger rotor needed ({turbines_needed} units required)"
+        ),
+        extra_fields={
+            'wind_speed': wind_speed,
+            'rotor_diameter': rotor_diameter,
+            'turbines_needed': turbines_needed,
+            'single_turbine_annual_kwh': round(single_turbine_annual_kwh, 0),
+        }
+    )
+
+    # 3. Hydro Electric Power Energy (Micro-Hydro Run-of-River)
+    hydro_cf = 0.75
+    hydro_kw = max(0.3, round(target_annual_kwh / (8760.0 * hydro_cf), 2))
+    hydro_annual_gen = round(hydro_kw * 8760.0 * hydro_cf, 1)
+    site_hydro_kw = round(9.81 * (water_flow / 1000.0) * hydro_head * 0.65, 2)
+    site_hydro_annual_kwh = round(site_hydro_kw * 8760.0 * hydro_cf, 1)
+    hydro_feasible = site_hydro_kw >= hydro_kw
+    hydro = _calculate_source_metrics(
+        source_key='hydro',
+        label='Hydro Electric',
+        recommended_kw=hydro_kw,
+        annual_generation_kwh=hydro_annual_gen,
+        monthly_bill=monthly_bill,
+        annual_kwh=annual_kwh,
+        tariff_rate=tariff_rate,
+        cost_per_watt=hydro_cost_per_watt,
+        incentive_rate=0.30,
+        co2_kg_per_kwh=0.820 if not is_legacy_usd else 0.709,
+        capacity_factor_pct=round(hydro_cf * 100.0, 1),
+        unit_summary=f"{site_hydro_kw} kW Stream Potential",
+        feasible=hydro_feasible,
+        feasibility_message=(
+            f"Stream potential ({site_hydro_kw} kW) exceeds {hydro_kw} kW requirement (24/7 baseload)"
+            if hydro_feasible else
+            f"Stream potential ({site_hydro_kw} kW) is below {hydro_kw} kW needed; increase flow or head"
+        ),
+        extra_fields={
+            'water_flow': water_flow,
+            'hydro_head': hydro_head,
+            'site_hydro_kw': site_hydro_kw,
+            'site_hydro_annual_kwh': site_hydro_annual_kwh,
+        }
+    )
+
+    # 4. Biomass / Biogas Energy
+    biomass_cf = 0.75
+    biomass_kw = max(0.5, round(target_annual_kwh / (8760.0 * biomass_cf), 2))
+    biomass_annual_gen = round(biomass_kw * 8760.0 * biomass_cf, 1)
+    daily_biogas_m3 = round(daily_feedstock * biogas_m3_per_kg, 1)
+    daily_potential_kwh = round(daily_biogas_m3 * 1.92, 1)
+    annual_potential_kwh = round(daily_potential_kwh * 365.0, 1)
+    biomass_feasible = annual_potential_kwh >= target_annual_kwh
+    biomass = _calculate_source_metrics(
+        source_key='biomass',
+        label='Biomass / Biogas',
+        recommended_kw=biomass_kw,
+        annual_generation_kwh=biomass_annual_gen,
+        monthly_bill=monthly_bill,
+        annual_kwh=annual_kwh,
+        tariff_rate=tariff_rate,
+        cost_per_watt=biomass_cost_per_watt,
+        incentive_rate=0.30,
+        co2_kg_per_kwh=0.720 if not is_legacy_usd else 0.650,
+        capacity_factor_pct=round(biomass_cf * 100.0, 1),
+        unit_summary=f"{int(round(daily_feedstock))} kg/day ({daily_potential_kwh} kWh/d)",
+        feasible=biomass_feasible,
+        feasibility_message=(
+            f"Feedstock ({int(round(daily_feedstock))} kg/day {feedstock_label}) supplies {annual_potential_kwh:,.0f} kWh/yr"
+            if biomass_feasible else
+            f"Feedstock produces {annual_potential_kwh:,.0f} kWh/yr vs {target_annual_kwh:,.0f} kWh/yr target"
+        ),
+        extra_fields={
+            'daily_feedstock': daily_feedstock,
+            'feedstock_type': feedstock_type,
+            'feedstock_label': feedstock_label,
+            'daily_biogas_m3': daily_biogas_m3,
+            'daily_potential_kwh': daily_potential_kwh,
+            'annual_potential_kwh': annual_potential_kwh,
+        }
+    )
+
+    return {
+        'currency_symbol': '₹',
+        'currency_code': 'INR',
+        'monthly_bill': round(monthly_bill, 2),
+        'tariff_rate': tariff_rate,
+        'monthly_kwh': round(monthly_kwh, 1),
+        'daily_kwh': round(daily_kwh, 1),
+        'annual_kwh': round(annual_kwh, 1),
+        'offset_percentage': round(offset_pct * 100.0, 0),
+        'sources': {
+            'solar': solar,
+            'wind': wind,
+            'hydro': hydro,
+            'biomass': biomass,
+        }
+    }
+
+
+def calculate_bescom_comparison(params):
+    """
+    Detailed Per-House Solar Power vs. BESCOM Power Comparison & Awareness Model.
+    Models Karnataka KERC Domestic LT-2a Tariff Structure and PM Surya Ghar Solar Subsidies.
+    """
+    house_no = str(params.get('house_no', '#42, Indiranagar')).strip() or '#42, Indiranagar'
+    bescom_id = str(params.get('bescom_id', 'W2-108492')).strip() or 'W2-108492'
+    consumer_name = str(params.get('consumer_name', 'Resident Consumer')).strip() or 'Resident Consumer'
+    sub_division = str(params.get('sub_division', 'Indiranagar Sub-Division, Bengaluru')).strip() or 'Indiranagar Sub-Division, Bengaluru'
+
+    try:
+        sanctioned_load_kw = max(1.0, float(params.get('sanctioned_load_kw', 3.0)))
+    except (ValueError, TypeError):
+        sanctioned_load_kw = 3.0
+
+    try:
+        monthly_kwh = float(params.get('monthly_kwh', 0))
+    except (ValueError, TypeError):
+        monthly_kwh = 0.0
+
+    try:
+        monthly_bill = float(params.get('monthly_bill', 0))
+    except (ValueError, TypeError):
+        monthly_bill = 0.0
+
+    try:
+        roof_area = max(50.0, float(params.get('roof_area', 400.0)))
+    except (ValueError, TypeError):
+        roof_area = 400.0
+
+    try:
+        sunlight_hours = max(3.0, min(7.0, float(params.get('sunlight_hours', 4.8))))
+    except (ValueError, TypeError):
+        sunlight_hours = 4.8
+
+    # 1. BESCOM LT-2a Domestic Tariff Breakdown (Karnataka KERC)
+    # Fixed charge: ₹110 for 1st kW + ₹210 for each additional kW
+    fixed_charge = 110.0 + max(0.0, sanctioned_load_kw - 1.0) * 210.0
+
+    # If monthly_kwh is 0, estimate from bill; if bill is 0, calculate from kwh
+    if monthly_kwh <= 0 and monthly_bill > 0:
+        monthly_kwh = max(50.0, round(monthly_bill / 7.50, 1))
+    elif monthly_kwh <= 0 and monthly_bill <= 0:
+        monthly_kwh = 350.0  # Standard residential baseline
+
+    # Energy charge in Karnataka LT-2a: ~₹5.90/kWh average
+    energy_charge = monthly_kwh * 5.90
+    # FPPCA (Fuel adjustment surcharge): ~₹0.50/kWh
+    fppca_charge = monthly_kwh * 0.50
+    # Karnataka Electricity Tax (9% on energy + FPPCA)
+    tax_charge = (energy_charge + fppca_charge) * 0.09
+    calculated_bescom_bill = round(fixed_charge + energy_charge + fppca_charge + tax_charge, 2)
+
+    if monthly_bill <= 0:
+        monthly_bill = calculated_bescom_bill
+
+    annual_bescom_bill = round(monthly_bill * 12.0, 2)
+    effective_bescom_tariff = round(monthly_bill / max(1.0, monthly_kwh), 2)
+    annual_kwh = round(monthly_kwh * 12.0, 1)
+
+    # 2. Rooftop Solar Photovoltaic Sizing (Per House)
+    solar_pr = 0.78
+    req_kw = round(annual_kwh / (sunlight_hours * 365.0 * solar_pr), 2)
+    solar_kw = max(1.0, round(req_kw * 2.0) / 2.0)
+
+    panel_wattage = 400
+    panels_count = max(2, int(round((solar_kw * 1000.0) / panel_wattage)))
+    actual_built_kw = round((panels_count * panel_wattage) / 1000.0, 2)
+
+    annual_solar_gen = round(actual_built_kw * sunlight_hours * 365.0 * solar_pr, 1)
+    monthly_solar_gen = round(annual_solar_gen / 12.0, 1)
+    daily_solar_gen = round(annual_solar_gen / 365.0, 1)
+    lifetime_solar_gen = round(annual_solar_gen * 25.0, 1)
+
+    # Roof feasibility
+    req_roof_area = round(actual_built_kw * 75.0, 1)
+    roof_feasible = roof_area >= req_roof_area
+
+    # Costs and PM Surya Ghar Subsidy
+    cost_per_watt = 55.0  # ₹55/W benchmark in India
+    gross_solar_cost = round(actual_built_kw * 1000.0 * cost_per_watt, 0)
+
+    if actual_built_kw <= 1.2:
+        subsidy = min(gross_solar_cost * 0.6, 30000.0)
+    elif actual_built_kw <= 2.2:
+        subsidy = min(gross_solar_cost * 0.5, 60000.0)
+    else:
+        subsidy = min(gross_solar_cost * 0.4, 78000.0)
+
+    net_solar_cost = max(100.0, gross_solar_cost - subsidy)
+    solar_lcoe = round(net_solar_cost / max(1.0, lifetime_solar_gen), 2)
+
+    # Solar Outflow with Net Metering: nominal grid fixed / meter charge
+    solar_monthly_bill = 150.0
+    monthly_savings = max(0.0, round(monthly_bill - solar_monthly_bill, 2))
+    annual_savings = round(monthly_savings * 12.0, 2)
+    payback_years = round(net_solar_cost / max(1.0, annual_savings), 2)
+
+    # 10-Year and 25-Year Projections (BESCOM escalating at 4.5% annually vs Solar fixed capital)
+    bescom_10yr = 0.0
+    solar_10yr = net_solar_cost
+    b_rate = 1.0
+    for y in range(1, 11):
+        b_rate *= 1.045
+        bescom_10yr += (annual_bescom_bill * b_rate)
+        solar_10yr += (solar_monthly_bill * 12.0)
+
+    b_rate = 1.0
+    chart_years = []
+    chart_bescom_cum = []
+    chart_solar_cum = []
+    chart_savings_cum = []
+
+    running_b = 0.0
+    running_s = net_solar_cost
+
+    for y in range(1, 26):
+        b_rate *= 1.045
+        running_b += (annual_bescom_bill * b_rate)
+        running_s += (solar_monthly_bill * 12.0)
+        if y == 12:
+            running_s += 25000.0  # Inverter refresh reserve at Year 12
+        if y in (1, 3, 5, 10, 15, 20, 25):
+            chart_years.append(f"Year {y}")
+            chart_bescom_cum.append(round(running_b, 0))
+            chart_solar_cum.append(round(running_s, 0))
+            chart_savings_cum.append(round(running_b - running_s, 0))
+
+    bescom_25yr = round(running_b, 0)
+    solar_25yr = round(running_s, 0)
+    net_lifetime_savings = round(bescom_25yr - solar_25yr, 0)
+    roi_pct = round((net_lifetime_savings / max(1.0, net_solar_cost)) * 100.0, 0)
+
+    # Environmental & Resource Comparison per House
+    # Karnataka grid carbon factor: 0.820 kg CO2 / kWh
+    bescom_co2_annual_tons = round((annual_kwh * 0.820) / 1000.0, 2)
+    solar_co2_saved_annual_tons = round((annual_solar_gen * 0.820) / 1000.0, 2)
+    lifetime_co2_saved_tons = round(solar_co2_saved_annual_tons * 25.0, 1)
+    trees_equivalent = int(round((annual_solar_gen * 0.820) / 21.77))
+    coal_burned_annual_kg = round(annual_kwh * 0.45, 1)
+    coal_saved_annual_kg = round(annual_solar_gen * 0.45, 1)
+    td_loss_kwh = round(annual_solar_gen * 0.125, 1)  # 12.5% T&D loss avoided
+
+    # Comparison Table Rows
+    comparison_table = [
+        {
+            'metric': 'Primary Energy Source',
+            'bescom': 'Thermal Grid Mix (~65% Coal - RTPS/BTPS, Gas & Central Pool)',
+            'solar': '100% Pure Sunlight (Photovoltaic Solar PV)',
+            'impact': 'Zero fossil fuel burning; infinite natural renewable resource',
+            'advantage': 'solar'
+        },
+        {
+            'metric': 'Effective Unit Cost (₹/kWh)',
+            'bescom': f"₹{effective_bescom_tariff:.2f}/kWh (Incl. Fixed, FPPCA & 9% Tax)",
+            'solar': f"₹{solar_lcoe:.2f}/kWh (Levelized LCOE over 25 Years)",
+            'impact': f"Solar electricity is ~{round((1.0 - solar_lcoe/max(0.1, effective_bescom_tariff))*100)}% cheaper per unit",
+            'advantage': 'solar'
+        },
+        {
+            'metric': 'Average Monthly Household Bill',
+            'bescom': f"₹{monthly_bill:,.0f}/month",
+            'solar': f"₹{solar_monthly_bill:,.0f}/month (Net-metering grid fee)",
+            'impact': f"Monthly cash savings of ₹{monthly_savings:,.0f}/mo for this house",
+            'advantage': 'solar'
+        },
+        {
+            'metric': 'Annual Electricity Outflow',
+            'bescom': f"₹{annual_bescom_bill:,.0f}/year",
+            'solar': f"₹{(solar_monthly_bill * 12):,.0f}/year",
+            'impact': f"Guaranteed annual household savings of ₹{annual_savings:,.0f}/yr",
+            'advantage': 'solar'
+        },
+        {
+            'metric': '10-Year Cumulative Cost',
+            'bescom': f"₹{bescom_10yr:,.0f} (Factoring 4.5% annual tariff hikes)",
+            'solar': f"₹{solar_10yr:,.0f} (Net capital + grid connection)",
+            'impact': f"10-Year net household dividend of ₹{(bescom_10yr - solar_10yr):,.0f}",
+            'advantage': 'solar'
+        },
+        {
+            'metric': '25-Year Lifetime Expenditure',
+            'bescom': f"₹{bescom_25yr:,.0f} (Ongoing recurring expense)",
+            'solar': f"₹{solar_25yr:,.0f} (Includes inverter replacement reserve)",
+            'impact': f"Total lifetime wealth saved: ₹{net_lifetime_savings:,.0f} (ROI: {roi_pct:,.0f}%)",
+            'advantage': 'solar'
+        },
+        {
+            'metric': 'Government Capital Subsidy',
+            'bescom': '₹0 (Zero subsidy on monthly grid utility consumption)',
+            'solar': f"₹{subsidy:,.0f} (PM Surya Ghar Muft Bijli Yojana DBT)",
+            'impact': f"Government directly funds ~{round((subsidy/gross_solar_cost)*100)}% of system installation",
+            'advantage': 'solar'
+        },
+        {
+            'metric': 'Payback Period',
+            'bescom': 'Never (Perpetual lifetime liability)',
+            'solar': f"{payback_years} Years (Rapid recovery of net investment)",
+            'impact': f"Free electricity for remaining ~{round(25.0 - payback_years, 1)} years of panel lifespan",
+            'advantage': 'solar'
+        },
+        {
+            'metric': 'Transmission & Distribution (T&D) Loss',
+            'bescom': '11.5% - 13.5% line loss over high-voltage distribution lines',
+            'solar': '0% Transmission Loss (Generated directly on rooftop)',
+            'impact': f"Avoids wasting ~{td_loss_kwh:,.0f} kWh/year across the distribution feeder",
+            'advantage': 'solar'
+        },
+        {
+            'metric': 'Annual Carbon Footprint (CO₂)',
+            'bescom': f"{bescom_co2_annual_tons} Metric Tons CO₂/year emitted",
+            'solar': '0.00 Metric Tons direct emissions (100% Clean)',
+            'impact': f"Eliminates {solar_co2_saved_annual_tons} Tons CO₂/year (~{trees_equivalent} trees equiv)",
+            'advantage': 'solar'
+        },
+        {
+            'metric': 'Raw Thermal Coal Consumed',
+            'bescom': f"~{coal_burned_annual_kg:,.0f} kg coal burned per year for this house",
+            'solar': '0 kg Coal Burned (Clean photon energy)',
+            'impact': f"Saves ~{coal_saved_annual_kg:,.0f} kg of non-renewable fossil fuel every year",
+            'advantage': 'solar'
+        },
+        {
+            'metric': 'Grid Peak Shaving & Transformer Health',
+            'bescom': 'Peak daytime AC load strains 11kV distribution transformers',
+            'solar': f"Supplies {actual_built_kw} kW peak power during 11 AM - 3 PM sunshine",
+            'impact': 'Prevents local DTC transformer overheating and voltage sag in neighborhood',
+            'advantage': 'solar'
+        }
+    ]
+
+    return {
+        'currency_symbol': '₹',
+        'currency_code': 'INR',
+        'house_no': house_no,
+        'bescom_id': bescom_id,
+        'consumer_name': consumer_name,
+        'sub_division': sub_division,
+        'sanctioned_load_kw': sanctioned_load_kw,
+        'monthly_kwh': monthly_kwh,
+        'monthly_bill': monthly_bill,
+        'annual_kwh': annual_kwh,
+        'effective_bescom_tariff': effective_bescom_tariff,
+        'fixed_charge': round(fixed_charge, 2),
+        'energy_charge': round(energy_charge, 2),
+        'fppca_charge': round(fppca_charge, 2),
+        'tax_charge': round(tax_charge, 2),
+        'annual_bescom_bill': annual_bescom_bill,
+        'bescom_10yr': round(bescom_10yr, 0),
+        'bescom_25yr': bescom_25yr,
+        # Solar metrics
+        'solar_kw': actual_built_kw,
+        'panels_count': panels_count,
+        'panel_wattage': panel_wattage,
+        'req_roof_area': req_roof_area,
+        'roof_area': roof_area,
+        'roof_feasible': roof_feasible,
+        'monthly_solar_gen': monthly_solar_gen,
+        'annual_solar_gen': annual_solar_gen,
+        'daily_solar_gen': daily_solar_gen,
+        'lifetime_solar_gen': lifetime_solar_gen,
+        'gross_solar_cost': gross_solar_cost,
+        'subsidy': subsidy,
+        'net_solar_cost': net_solar_cost,
+        'solar_lcoe': solar_lcoe,
+        'solar_monthly_bill': solar_monthly_bill,
+        'monthly_savings': monthly_savings,
+        'annual_savings': annual_savings,
+        'payback_years': payback_years,
+        'solar_10yr': round(solar_10yr, 0),
+        'solar_25yr': solar_25yr,
+        'net_lifetime_savings': net_lifetime_savings,
+        'roi_pct': roi_pct,
+        # Environmental
+        'bescom_co2_annual_tons': bescom_co2_annual_tons,
+        'solar_co2_saved_annual_tons': solar_co2_saved_annual_tons,
+        'lifetime_co2_saved_tons': lifetime_co2_saved_tons,
+        'trees_equivalent': trees_equivalent,
+        'coal_burned_annual_kg': coal_burned_annual_kg,
+        'coal_saved_annual_kg': coal_saved_annual_kg,
+        'td_loss_kwh': td_loss_kwh,
+        # Chart Data
+        'chart_years': chart_years,
+        'chart_bescom_cum': chart_bescom_cum,
+        'chart_solar_cum': chart_solar_cum,
+        'chart_savings_cum': chart_savings_cum,
+        # Table
+        'comparison_table': comparison_table
+    }
 
 TEMPLATE_DIR = os.path.join(PROJECT_ROOT, 'frontend', 'templates')
 STATIC_DIR = os.path.join(PROJECT_ROOT, 'frontend', 'static')
@@ -46,6 +691,7 @@ def create_app(config_class=Config):
     with app.app_context():
         try:
             db.create_all()
+            _ensure_saved_calculation_columns()
         except Exception as e:
             print(f"[Warning] db.create_all() error: {e}")
 
@@ -54,6 +700,8 @@ def create_app(config_class=Config):
         @wraps(f)
         def decorated_function(*args, **kwargs):
             if 'user_id' not in session:
+                if request.path.startswith('/api/'):
+                    return jsonify({'success': False, 'error': 'Authentication required'}), 401
                 flash('Please log in or register to access this feature.', 'warning')
                 return redirect(url_for('login', next=request.url))
             return f(*args, **kwargs)
@@ -82,10 +730,13 @@ def create_app(config_class=Config):
         }
 
     # =========================================================================
-    # 1. HOME PAGE
+    # 1. HOME PAGE (Login Page First)
     # =========================================================================
     @app.route('/')
     def index():
+        if 'user_id' not in session:
+            return redirect(url_for('login'))
+
         try:
             featured_projects = Project.query.order_by(Project.annual_generation.desc()).limit(3).all()
             latest_posts = CommunityPost.query.order_by(CommunityPost.created_at.desc()).limit(3).all()
@@ -121,6 +772,7 @@ def create_app(config_class=Config):
     # 2. RENEWABLE ENERGY AWARENESS
     # =========================================================================
     @app.route('/awareness')
+    @login_required
     def awareness():
         selected_category = request.args.get('category', 'All')
         
@@ -139,6 +791,7 @@ def create_app(config_class=Config):
         )
 
     @app.route('/awareness/article/<slug>')
+    @login_required
     def article_detail(slug):
         article = EducationalArticle.query.filter_by(slug=slug).first_or_404()
         related_articles = EducationalArticle.query.filter(EducationalArticle.id != article.id).limit(3).all()
@@ -148,101 +801,77 @@ def create_app(config_class=Config):
     # 3. ENERGY SAVINGS CALCULATOR
     # =========================================================================
     @app.route('/calculator')
+    @login_required
     def calculator():
         user_calculations = []
         if 'user_id' in session:
-            user_calculations = SavedCalculation.query.filter_by(user_id=session['user_id']).order_by(SavedCalculation.created_at.desc()).limit(5).all()
+            user_calculations = SavedCalculation.query.filter_by(user_id=session['user_id']).order_by(SavedCalculation.created_at.desc()).limit(10).all()
         return render_template('calculator.html', user_calculations=user_calculations)
 
     @app.route('/api/calculate-savings', methods=['POST'])
+    @login_required
     def calculate_savings_api():
         data = request.get_json() or {}
         try:
-            monthly_bill = float(data.get('monthly_bill', 150.0))
-            tariff_rate = float(data.get('tariff_rate', 0.16))  # $ or local currency per kWh
-            sunlight_hours = float(data.get('sunlight_hours', 5.0))  # avg daily peak sun hours
-            roof_area = float(data.get('roof_area', 500.0))  # sq. ft.
-            offset_percentage = float(data.get('offset_percentage', 100.0)) / 100.0
+            requested_source = str(data.get('energy_source', 'all')).strip().lower()
+            computed = compute_all_energy_sources(data)
+            sources = computed['sources']
 
-            # Guard rails
-            monthly_bill = max(10.0, monthly_bill)
-            tariff_rate = max(0.04, min(1.0, tariff_rate))
-            sunlight_hours = max(2.5, min(8.0, sunlight_hours))
-            offset_percentage = max(0.2, min(1.5, offset_percentage))
+            active_key = requested_source if requested_source in sources else 'solar'
+            active = sources[active_key]
 
-            # Monthly consumption in kWh
-            monthly_kwh = monthly_bill / tariff_rate
-            annual_kwh = monthly_kwh * 12
-
-            # Target solar kWh needed annually
-            target_annual_solar_kwh = annual_kwh * offset_percentage
-
-            # Solar System capacity formula:
-            # Capacity (kW) = Annual kWh / (Sunlight hours * 365 * System Performance Ratio 0.78)
-            system_performance_ratio = 0.78
-            recommended_kw = target_annual_solar_kwh / (sunlight_hours * 365 * system_performance_ratio)
-            recommended_kw = round(recommended_kw, 2)
-
-            # Check roof feasibility: typically 1 kW needs ~70-80 sq ft of roof space
-            required_roof_area = round(recommended_kw * 75, 1)
-            roof_adequate = (roof_area >= required_roof_area)
-
-            # Solar generation
-            annual_solar_generation = round(recommended_kw * sunlight_hours * 365 * system_performance_ratio, 1)
-            monthly_solar_generation = round(annual_solar_generation / 12, 1)
-
-            # Bill savings
-            monthly_savings = min(monthly_bill, round(monthly_solar_generation * tariff_rate, 2))
-            annual_savings = round(monthly_savings * 12, 2)
-
-            # Estimated capital cost (~$2.80 per watt installed before incentives, minus 30% federal/state tax credit)
-            gross_cost = recommended_kw * 1000 * 2.80
-            net_system_cost = gross_cost * 0.70  # after 30% incentive
-            payback_years = round(net_system_cost / annual_savings, 1) if annual_savings > 0 else 0
-
-            # Environmental benefits (US EPA factor: ~0.709 kg CO2/kWh displaced)
-            annual_co2_saved_tons = round(annual_solar_generation * 0.000709, 2)
-            trees_equivalent = int(round(annual_co2_saved_tons * 1000 / 21.77))
-            car_miles_avoided = int(round(annual_co2_saved_tons * 2480))
-
-            # 25-Year cumulative savings projection (assuming 3% annual utility rate escalation)
-            cumulative_savings_25yr = []
-            cumulative_cost_without_solar = []
-            curr_savings_accum = 0.0
-            curr_nosolar_accum = 0.0
-            rate_factor = 1.0
-
-            for yr in range(1, 26):
-                rate_factor *= 1.03
-                curr_nosolar_accum += (annual_kwh * tariff_rate * rate_factor)
-                curr_savings_accum += (annual_savings * rate_factor)
-                if yr in [1, 5, 10, 15, 20, 25]:
-                    cumulative_savings_25yr.append({
-                        'year': yr,
-                        'cumulative_savings': round(curr_savings_accum, 0),
-                        'cost_without_solar': round(curr_nosolar_accum, 0)
-                    })
-
-            return jsonify({
+            response_payload = {
                 'success': True,
-                'monthly_bill': round(monthly_bill, 2),
-                'monthly_kwh': round(monthly_kwh, 1),
-                'annual_kwh': round(annual_kwh, 1),
-                'recommended_kw': recommended_kw,
-                'panels_count': int(round(recommended_kw * 1000 / 400)), # 400W panels
-                'required_roof_area': required_roof_area,
-                'roof_adequate': roof_adequate,
-                'monthly_solar_generation': monthly_solar_generation,
-                'annual_solar_generation': annual_solar_generation,
-                'monthly_savings': monthly_savings,
-                'annual_savings': annual_savings,
-                'net_system_cost': round(net_system_cost, 0),
-                'payback_years': payback_years,
-                'annual_co2_saved_tons': annual_co2_saved_tons,
-                'trees_equivalent': trees_equivalent,
-                'car_miles_avoided': car_miles_avoided,
-                'projection_25yr': cumulative_savings_25yr
-            })
+                'currency_symbol': '₹',
+                'currency_code': 'INR',
+                'energy_source': requested_source if requested_source in ('all', 'solar', 'wind', 'hydro', 'biomass') else 'all',
+                'monthly_bill': computed['monthly_bill'],
+                'tariff_rate': computed['tariff_rate'],
+                'monthly_kwh': computed['monthly_kwh'],
+                'daily_kwh': computed['daily_kwh'],
+                'annual_kwh': computed['annual_kwh'],
+                'offset_percentage': computed['offset_percentage'],
+                'sources': sources,
+                # Top-level metrics for the active/selected source (backward compatible)
+                'recommended_kw': active['recommended_kw'],
+                'unit_summary': active['unit_summary'],
+                'feasible': active['feasible'],
+                'feasibility_message': active['feasibility_message'],
+                'daily_generation': active.get('daily_generation', 0.0),
+                'monthly_generation': active['monthly_generation'],
+                'annual_generation': active['annual_generation'],
+                'lifetime_generation': active.get('lifetime_generation', 0.0),
+                'coverage_pct': active.get('coverage_pct', 100.0),
+                'monthly_savings': active['monthly_savings'],
+                'annual_savings': active['annual_savings'],
+                'gross_cost': active.get('gross_cost', 0.0),
+                'subsidy_amount': active.get('subsidy_amount', 0.0),
+                'net_system_cost': active['net_system_cost'],
+                'payback_years': active['payback_years'],
+                'lcoe_per_kwh': active.get('lcoe_per_kwh', 0.0),
+                'unit_cost_savings_pct': active.get('unit_cost_savings_pct', 0.0),
+                'annual_co2_saved_tons': active['annual_co2_saved_tons'],
+                'trees_equivalent': active['trees_equivalent'],
+                'car_miles_avoided': active['car_miles_avoided'],
+                'projection_25yr': active['projection_25yr'],
+                # House Solar Power specific metrics & comparison fields
+                'panels_count': sources['solar']['panels_count'],
+                'panel_wattage': sources['solar'].get('panel_wattage', 400),
+                'actual_built_kw': sources['solar'].get('actual_built_kw', sources['solar']['recommended_kw']),
+                'required_roof_area': sources['solar']['required_roof_area'],
+                'roof_adequate': sources['solar']['roof_adequate'],
+                'daily_solar_generation': sources['solar'].get('daily_solar_generation', sources['solar'].get('daily_generation')),
+                'monthly_solar_generation': sources['solar']['monthly_solar_generation'],
+                'annual_solar_generation': sources['solar']['annual_solar_generation'],
+                'lifetime_solar_generation': sources['solar'].get('lifetime_solar_generation', round(sources['solar']['annual_solar_generation'] * 25.0, 1)),
+                'solar_coverage_pct': sources['solar'].get('solar_coverage_pct', 100.0),
+                'solar_lcoe_per_kwh': sources['solar'].get('solar_lcoe_per_kwh', sources['solar'].get('lcoe_per_kwh')),
+                'solar_cost_per_unit_savings_pct': sources['solar'].get('solar_cost_per_unit_savings_pct', sources['solar'].get('unit_cost_savings_pct')),
+                'solar_subsidy': sources['solar'].get('solar_subsidy', sources['solar'].get('subsidy_amount')),
+                'gross_solar_cost': sources['solar'].get('gross_solar_cost', sources['solar'].get('gross_cost')),
+                'net_solar_cost': sources['solar'].get('net_solar_cost', sources['solar'].get('net_system_cost')),
+            }
+            return jsonify(response_payload)
         except Exception as e:
             return jsonify({'success': False, 'error': str(e)}), 400
 
@@ -251,11 +880,19 @@ def create_app(config_class=Config):
     def save_calculation_api():
         data = request.get_json() or {}
         try:
+            source_name = str(data.get('energy_source', 'Solar')).strip()
+            if source_name.lower() == 'hydro':
+                source_name = 'Hydro Electric'
+            elif source_name.lower() in ('solar', 'wind', 'biomass'):
+                source_name = source_name.capitalize()
+
             calc = SavedCalculation(
                 user_id=session.get('user_id'),
+                energy_source=source_name,
+                source_details=str(data.get('source_details', '') or '')[:255] or None,
                 monthly_bill=float(data.get('monthly_bill', 0)),
                 monthly_kwh=float(data.get('monthly_kwh', 0)),
-                tariff_rate=float(data.get('tariff_rate', 0.16)),
+                tariff_rate=float(data.get('tariff_rate', 7.50)),
                 roof_area_sqft=float(data.get('roof_area', 500)),
                 sunlight_hours=float(data.get('sunlight_hours', 5)),
                 recommended_kw=float(data.get('recommended_kw', 5)),
@@ -267,7 +904,109 @@ def create_app(config_class=Config):
             )
             db.session.add(calc)
             db.session.commit()
-            return jsonify({'success': True, 'message': 'Calculation successfully saved to your profile!'})
+            return jsonify({'success': True, 'message': f'{source_name} calculation successfully saved to your profile!'})
+        except Exception as e:
+            db.session.rollback()
+            return jsonify({'success': False, 'error': str(e)}), 400
+
+    # =========================================================================
+    # 3b. PER-HOUSE SOLAR VS. BESCOM POWER COMPARISON & AWARENESS REPORT
+    # =========================================================================
+    @app.route('/bescom-report', methods=['GET', 'POST'])
+    @login_required
+    def bescom_report():
+        current_user = None
+        if 'user_id' in session:
+            current_user = db.session.get(User, session['user_id'])
+
+        params = {}
+        if request.method == 'POST':
+            params = request.form.to_dict()
+        else:
+            params = request.args.to_dict()
+
+        if not params.get('consumer_name') and current_user:
+            params['consumer_name'] = current_user.name
+        if not params.get('house_no') and current_user and current_user.location:
+            params['house_no'] = f"House in {current_user.location}"
+
+        report = calculate_bescom_comparison(params)
+        return render_template('bescom_report.html', report=report)
+
+    @app.route('/api/bescom-compare', methods=['POST'])
+    @login_required
+    def api_bescom_compare():
+        data = request.get_json() or {}
+        try:
+            report = calculate_bescom_comparison(data)
+            return jsonify({'success': True, 'report': report})
+        except Exception as e:
+            return jsonify({'success': False, 'error': str(e)}), 400
+
+    @app.route('/api/bescom-report/submit', methods=['POST'])
+    @login_required
+    def api_bescom_report_submit():
+        data = request.get_json() or {}
+        try:
+            report = calculate_bescom_comparison(data)
+            house_no = report['house_no']
+            bescom_id = report['bescom_id']
+            sub_division = report['sub_division']
+            user_id = session.get('user_id')
+            user_email = session.get('user_email', 'resident@community.org')
+            user_name = report['consumer_name']
+
+            ref_code = f"BESCOM-KA-{datetime.now(timezone.utc).year}-{math.floor(time.time() % 100000):05d}"
+
+            proposal_text = (
+                f"Official Household Rooftop Solar Feasibility & BESCOM Awareness Notice\n"
+                f"Reference: {ref_code}\n"
+                f"Consumer: {user_name} | Account/RR: {bescom_id}\n"
+                f"House Address: {house_no} ({sub_division})\n"
+                f"Sanctioned Load: {report['sanctioned_load_kw']} kW | Monthly Consumption: {report['monthly_kwh']} kWh/mo\n"
+                f"Proposed Solar System: {report['solar_kw']} kW ({report['panels_count']} x {report['panel_wattage']}W panels)\n"
+                f"Monthly Savings: ₹{report['monthly_savings']:,.0f}/mo | Annual Savings: ₹{report['annual_savings']:,.0f}/yr\n"
+                f"25-Year Wealth Dividend: ₹{report['net_lifetime_savings']:,.0f} | Payback: {report['payback_years']} Years\n"
+                f"CO2 Offset: {report['solar_co2_saved_annual_tons']} Tons/yr (~{report['trees_equivalent']} trees)\n"
+                f"Grid Value: Avoids ~{report['td_loss_kwh']:,.0f} kWh/yr T&D losses and provides {report['solar_kw']} kW peak shaving on local 11kV distribution transformer.\n"
+                f"Petition: Urging BESCOM to expedite net-metering approvals and promote natural rooftop energy adoption under KERC guidelines."
+            )
+
+            msg = FeedbackMessage(
+                name=user_name,
+                email=user_email,
+                subject=f"Solar Feasibility & Awareness Proposal - {house_no} ({bescom_id})",
+                category='BESCOM Solar Awareness Proposal',
+                message=proposal_text,
+                status='New'
+            )
+            db.session.add(msg)
+
+            calc = SavedCalculation(
+                user_id=user_id,
+                energy_source='Solar (BESCOM)',
+                source_details=f"House {house_no} | BESCOM ID: {bescom_id} | {report['solar_kw']} kW (₹{report['annual_savings']:,.0f}/yr saved)",
+                monthly_bill=report['monthly_bill'],
+                monthly_kwh=report['monthly_kwh'],
+                tariff_rate=report['effective_bescom_tariff'],
+                roof_area_sqft=report['roof_area'],
+                sunlight_hours=4.8,
+                recommended_kw=report['solar_kw'],
+                monthly_savings=report['monthly_savings'],
+                annual_savings=report['annual_savings'],
+                co2_reduction_tons=report['solar_co2_saved_annual_tons'],
+                trees_equivalent=report['trees_equivalent'],
+                payback_years=report['payback_years']
+            )
+            db.session.add(calc)
+            db.session.commit()
+
+            return jsonify({
+                'success': True,
+                'tracking_id': ref_code,
+                'message': f"Household Solar proposal successfully submitted to BESCOM Awareness Desk under Ref #{ref_code}! Also saved to your profile.",
+                'report': report
+            })
         except Exception as e:
             db.session.rollback()
             return jsonify({'success': False, 'error': str(e)}), 400
@@ -276,6 +1015,7 @@ def create_app(config_class=Config):
     # 4. COMMUNITY MANAGEMENT & FORUM
     # =========================================================================
     @app.route('/community')
+    @login_required
     def community():
         category = request.args.get('category', 'All')
         query = CommunityPost.query
@@ -345,6 +1085,7 @@ def create_app(config_class=Config):
     # 5. RENEWABLE ENERGY PROJECTS
     # =========================================================================
     @app.route('/projects')
+    @login_required
     def projects():
         category = request.args.get('category', 'All')
         status = request.args.get('status', 'All')
@@ -364,6 +1105,7 @@ def create_app(config_class=Config):
         )
 
     @app.route('/projects/<int:project_id>')
+    @login_required
     def project_detail(project_id):
         project = db.get_or_404(Project, project_id)
         other_projects = Project.query.filter(Project.id != project.id).limit(3).all()
@@ -430,6 +1172,7 @@ def create_app(config_class=Config):
     # 6. DASHBOARD
     # =========================================================================
     @app.route('/dashboard')
+    @login_required
     def dashboard():
         total_users = User.query.count()
         all_projects = Project.query.all()
@@ -440,7 +1183,8 @@ def create_app(config_class=Config):
         total_annual_co2 = sum(p.co2_saved_annual for p in all_projects)
         total_participants = sum(p.participants_count for p in all_projects)
 
-        estimated_community_savings = round(total_annual_generation * 160.0, 2)
+        # Average residential rate: ₹7.50 per kWh -> 1 MWh = 1,000 kWh = ₹7,500
+        estimated_community_savings = round(total_annual_generation * 7500.0, 2)
 
         categories = ['Solar', 'Wind', 'Hydro', 'Biomass']
         category_generation = {}
@@ -477,6 +1221,7 @@ def create_app(config_class=Config):
         )
 
     @app.route('/api/dashboard/stats')
+    @login_required
     def dashboard_stats_api():
         all_projects = Project.query.all()
         categories = ['Solar', 'Wind', 'Hydro', 'Biomass']
@@ -484,7 +1229,8 @@ def create_app(config_class=Config):
         
         months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
         monthly_trend = [420, 460, 580, 690, 810, 920, 960, 910, 780, 640, 510, 440]
-        monthly_savings = [round(m * 160 / 1000, 1) for m in monthly_trend]
+        # Monthly savings in ₹ Lakhs (1 MWh = 1,000 kWh * ₹7.50 = ₹7,500; divide by 100,000 for Lakhs)
+        monthly_savings = [round((m * 7500.0) / 100000.0, 1) for m in monthly_trend]
 
         return jsonify({
             'sources': categories,
@@ -498,6 +1244,7 @@ def create_app(config_class=Config):
     # 7. CONTACT & FEEDBACK
     # =========================================================================
     @app.route('/contact', methods=['GET', 'POST'])
+    @login_required
     def contact():
         if request.method == 'POST':
             name = request.form.get('name', '').strip()
@@ -545,7 +1292,7 @@ def create_app(config_class=Config):
     @app.route('/register', methods=['GET', 'POST'])
     def register():
         if 'user_id' in session:
-            return redirect(url_for('dashboard'))
+            return redirect(url_for('index'))
 
         if request.method == 'POST':
             name = request.form.get('name', '').strip()
@@ -593,14 +1340,14 @@ def create_app(config_class=Config):
             session['user_email'] = user.email
 
             flash(f'Welcome to the Community Renewable Energy Portal, {user.name}! Your account has been created.', 'success')
-            return redirect(url_for('dashboard'))
+            return redirect(url_for('index'))
 
         return render_template('register.html', form_data={})
 
     @app.route('/login', methods=['GET', 'POST'])
     def login():
         if 'user_id' in session:
-            return redirect(url_for('dashboard'))
+            return redirect(url_for('index'))
 
         if request.method == 'POST':
             email = request.form.get('email', '').strip().lower()
@@ -624,7 +1371,7 @@ def create_app(config_class=Config):
             flash(f'Welcome back, {user.name}!', 'success')
             if next_url and next_url.startswith('/'):
                 return redirect(next_url)
-            return redirect(url_for('dashboard'))
+            return redirect(url_for('index'))
 
         return render_template('login.html')
 
@@ -632,7 +1379,7 @@ def create_app(config_class=Config):
     def logout():
         session.clear()
         flash('You have been logged out securely. See you soon!', 'info')
-        return redirect(url_for('index'))
+        return redirect(url_for('login'))
 
     @app.route('/profile', methods=['GET', 'POST'])
     @login_required

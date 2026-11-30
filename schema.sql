@@ -78,6 +78,8 @@ CREATE TABLE `post_comments` (
 CREATE TABLE `saved_calculations` (
   `id` INT AUTO_INCREMENT PRIMARY KEY,
   `user_id` INT NULL,
+  `energy_source` VARCHAR(30) DEFAULT 'Solar',
+  `source_details` VARCHAR(255) NULL,
   `monthly_bill` DOUBLE NOT NULL,
   `monthly_kwh` DOUBLE NOT NULL,
   `tariff_rate` DOUBLE DEFAULT 0.15,
@@ -150,7 +152,7 @@ INSERT INTO `projects` (`id`, `title`, `slug`, `category`, `description`, `locat
 
 -- Community Posts
 INSERT INTO `community_posts` (`id`, `user_id`, `title`, `category`, `content`, `upvotes`) VALUES
-(1, 2, 'My First Year with an 8.4 kW Rooftop Solar System: Real Numbers and Tips', 'Solar Experience', 'We installed 21 monocrystalline panels with microinverters last spring. Over 12 months, our electricity bill dropped from an average of $215/month to just the $14 grid connection fee! We produced 11,200 kWh and even accumulated $180 in net metering credits during summer. For anyone considering it: make sure to trim overhanging branches and opt for microinverters if you have partial morning shade.', 24),
+(1, 2, 'My First Year with an 8.4 kW Rooftop Solar System: Real Numbers and Tips', 'Solar Experience', 'We installed 21 monocrystalline panels with microinverters last spring. Over 12 months, our electricity bill dropped from an average of ₹4,500/month to just the ₹150 grid connection fee! We produced 11,200 kWh and even accumulated ₹3,600 in net metering credits during summer. For anyone considering it: make sure to trim overhanging branches and opt for microinverters if you have partial morning shade.', 24),
 (2, 3, 'How our neighborhood organized a collective bulk-purchasing program', 'Policy & Subsidy', 'By bundling 28 households together, we negotiated a 22% discount with a certified local solar installer! We also leveraged the 30% clean energy tax credit and local municipal rebates. The whole process took 4 months from informational meetings to first panel energization. Happy to share our RFP template with anyone interested!', 19),
 (3, 1, 'Understanding Net Metering vs Time-of-Use (TOU) Rates in 2026', 'Energy Tips', 'Utility rate structures are evolving rapidly. With Time-of-Use rates, electricity is most expensive between 4 PM and 9 PM. If you pair your solar panels with a modest 5-10 kWh battery, you can discharge battery power during peak hours and sell excess solar during high-rate intervals, drastically increasing your annual financial savings.', 15);
 

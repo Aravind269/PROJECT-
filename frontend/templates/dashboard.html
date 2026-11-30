@@ -73,7 +73,7 @@
             <span class="stat-label">Estimated Bill Savings</span>
             <div class="p-2 bg-emerald-subtle text-success rounded-3" style="background-color: #ecfdf5;"><i class="bi bi-cash-stack fs-5"></i></div>
           </div>
-          <div class="stat-value text-success">${{ "%.0f"|format(estimated_community_savings) }}</div>
+          <div class="stat-value text-success">₹{{ "%.0f"|format(estimated_community_savings) }}</div>
           <small class="text-muted">Avoided utility bills/yr</small>
         </div>
       </div>
@@ -114,7 +114,7 @@
             <h5 class="fw-bold mb-0 text-dark"><i class="bi bi-graph-up text-primary me-2"></i> Generation & Cost Savings Trend</h5>
             <span class="badge bg-light text-muted border">12-Month Profile</span>
           </div>
-          <p class="text-muted small mb-4">Monthly clean power output (MWh) and aggregated utility bill savings ($ Thousands).</p>
+          <p class="text-muted small mb-4">Monthly clean power output (MWh) and aggregated utility bill savings (₹ Lakhs).</p>
           <div style="height: 280px;">
             <canvas id="monthlyTrendChart"></canvas>
           </div>

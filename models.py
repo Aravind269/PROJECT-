@@ -96,6 +96,8 @@ class SavedCalculation(db.Model):
 
     id = db.Column(db.Integer, primary_key=True)
     user_id = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=True)
+    energy_source = db.Column(db.String(30), default='Solar')
+    source_details = db.Column(db.String(255), nullable=True)
     monthly_bill = db.Column(db.Float, nullable=False)
     monthly_kwh = db.Column(db.Float, nullable=False)
     tariff_rate = db.Column(db.Float, default=0.15)
@@ -110,7 +112,7 @@ class SavedCalculation(db.Model):
     created_at = db.Column(db.DateTime, default=utc_now)
 
     def __repr__(self):
-        return f"<SavedCalculation {self.id} - ${self.annual_savings}/yr>"
+        return f"<SavedCalculation {self.id} ({self.energy_source}) - ₹{self.annual_savings}/yr>"
 
 
 class FeedbackMessage(db.Model):

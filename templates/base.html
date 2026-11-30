@@ -38,6 +38,7 @@
       </button>
 
       <div class="collapse navbar-collapse" id="navbarMain">
+        {% if current_user %}
         <ul class="navbar-nav mx-auto mb-2 mb-lg-0">
           <li class="nav-item">
             <a class="nav-link {% if request.endpoint == 'index' %}active{% endif %}" href="{{ url_for('index') }}">
@@ -52,6 +53,11 @@
           <li class="nav-item">
             <a class="nav-link {% if request.endpoint == 'calculator' %}active{% endif %}" href="{{ url_for('calculator') }}">
               <i class="bi bi-calculator me-1"></i> Calculator
+            </a>
+          </li>
+          <li class="nav-item">
+            <a class="nav-link {% if request.endpoint == 'bescom_report' %}active{% endif %}" href="{{ url_for('bescom_report') }}">
+              <i class="bi bi-file-earmark-bar-graph text-warning me-1"></i> Solar vs BESCOM
             </a>
           </li>
           <li class="nav-item">
@@ -75,6 +81,9 @@
             </a>
           </li>
         </ul>
+        {% else %}
+        <div class="mx-auto"></div>
+        {% endif %}
 
         <!-- User Authentication & Action Buttons -->
         <div class="d-flex align-items-center gap-2">
@@ -164,6 +173,7 @@
             <li class="mb-2"><a href="{{ url_for('index') }}">Home Page</a></li>
             <li class="mb-2"><a href="{{ url_for('awareness') }}">Energy Awareness</a></li>
             <li class="mb-2"><a href="{{ url_for('calculator') }}">Savings Calculator</a></li>
+            <li class="mb-2"><a href="{{ url_for('bescom_report') }}">Solar vs BESCOM Report</a></li>
             <li class="mb-2"><a href="{{ url_for('projects') }}">Community Projects</a></li>
             <li class="mb-2"><a href="{{ url_for('community') }}">Member Forum</a></li>
             <li class="mb-2"><a href="{{ url_for('dashboard') }}">Impact Dashboard</a></li>

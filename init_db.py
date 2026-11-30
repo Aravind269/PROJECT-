@@ -272,7 +272,7 @@ def seed_database():
             user_id=user2.id,
             title="My First Year with an 8.4 kW Rooftop Solar System: Real Numbers and Tips",
             category="Solar Experience",
-            content="We installed 21 monocrystalline panels with microinverters last spring. Over 12 months, our electricity bill dropped from an average of $215/month to just the $14 grid connection fee! We produced 11,200 kWh and even accumulated $180 in net metering credits during summer. For anyone considering it: make sure to trim overhanging branches and opt for microinverters if you have partial morning shade.",
+            content="We installed 21 monocrystalline panels with microinverters last spring. Over 12 months, our electricity bill dropped from an average of ₹4,500/month to just the ₹150 grid connection fee! We produced 11,200 kWh and even accumulated ₹3,600 in net metering credits during summer. For anyone considering it: make sure to trim overhanging branches and opt for microinverters if you have partial morning shade.",
             upvotes=24
         )
         post2 = CommunityPost(

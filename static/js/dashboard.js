@@ -72,7 +72,7 @@ function renderMonthlyTrendChart(canvas, data) {
       datasets: [
         {
           type: 'line',
-          label: 'Estimated Savings ($ Thousands)',
+          label: 'Estimated Savings (₹ Lakhs)',
           data: data.monthly_savings_k,
           borderColor: '#10b981',
           backgroundColor: '#10b981',
@@ -123,7 +123,7 @@ function renderMonthlyTrendChart(canvas, data) {
           position: 'right',
           title: {
             display: true,
-            text: 'Savings ($k)',
+            text: 'Savings (₹ Lakhs)',
             font: { weight: 600 }
           },
           grid: { drawOnChartArea: false }

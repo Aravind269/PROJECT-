@@ -67,8 +67,13 @@
         <!-- Saved Calculations -->
         <div class="p-4 bg-white rounded-4 border shadow-sm mb-4">
           <div class="d-flex justify-content-between align-items-center mb-3">
-            <h5 class="fw-bold mb-0 text-dark"><i class="bi bi-calculator text-primary me-2"></i> Saved Solar Calculations</h5>
-            <a href="{{ url_for('calculator') }}" class="btn btn-sm btn-outline-emerald">+ New Calculation</a>
+            <h5 class="fw-bold mb-0 text-dark"><i class="bi bi-calculator text-primary me-2"></i> Saved Energy Calculations</h5>
+            <div class="d-flex gap-2">
+              <a href="{{ url_for('bescom_report') }}" class="btn btn-sm btn-outline-warning text-dark fw-semibold">
+                <i class="bi bi-file-earmark-bar-graph me-1"></i> Solar vs BESCOM
+              </a>
+              <a href="{{ url_for('calculator') }}" class="btn btn-sm btn-outline-emerald">+ New Calculation</a>
+            </div>
           </div>
 
           {% if user_calculations %}
@@ -77,6 +82,7 @@
                 <thead class="table-light">
                   <tr>
                     <th>Date</th>
+                    <th>Source</th>
                     <th>Recommended kW</th>
                     <th>Monthly Savings</th>
                     <th>Annual Savings</th>
@@ -88,9 +94,21 @@
                   {% for calc in user_calculations %}
                     <tr>
                       <td class="text-muted">{{ calc.created_at.strftime('%b %d, %Y') }}</td>
-                      <td><span class="badge bg-light text-dark border">{{ calc.recommended_kw }} kW</span></td>
-                      <td class="text-success fw-bold">${{ "%.0f"|format(calc.monthly_savings) }}/mo</td>
-                      <td class="text-success fw-bold">${{ "%.0f"|format(calc.annual_savings) }}/yr</td>
+                      <td>
+                        {% if calc.energy_source and 'BESCOM' in calc.energy_source %}
+                          <span class="badge bg-warning-subtle text-dark border border-warning-subtle"><i class="bi bi-building-check me-1"></i> {{ calc.energy_source }}</span>
+                        {% else %}
+                          <span class="badge bg-success-subtle text-success border border-success-subtle">{{ calc.energy_source or 'Solar' }}</span>
+                        {% endif %}
+                      </td>
+                      <td>
+                        <span class="badge bg-light text-dark border">{{ calc.recommended_kw }} kW</span>
+                        {% if calc.source_details %}
+                          <small class="d-block text-muted">{{ calc.source_details }}</small>
+                        {% endif %}
+                      </td>
+                      <td class="text-success fw-bold">₹{{ "%.0f"|format(calc.monthly_savings) }}/mo</td>
+                      <td class="text-success fw-bold">₹{{ "%.0f"|format(calc.annual_savings) }}/yr</td>
                       <td>{{ calc.co2_reduction_tons }} Tons/yr</td>
                       <td>{{ calc.payback_years }} Yrs</td>
                     </tr>
@@ -100,7 +118,7 @@
             </div>
           {% else %}
             <div class="p-4 bg-light rounded-3 text-center">
-              <p class="text-muted small mb-2">You haven't saved any solar calculations yet.</p>
+              <p class="text-muted small mb-2">You haven't saved any renewable energy calculations yet.</p>
               <a href="{{ url_for('calculator') }}" class="btn btn-sm btn-emerald">Run Savings Calculator</a>
             </div>
           {% endif %}

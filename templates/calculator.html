@@ -1,18 +1,37 @@
 {% extends 'base.html' %}
 
-{% block title %}Solar & Energy Savings Calculator - Community Renewable Energy Portal{% endblock %}
+{% block title %}Renewable Energy Savings Calculator - Community Renewable Energy Portal{% endblock %}
 
 {% block content %}
 <!-- Page Header -->
 <div class="py-5 bg-white border-bottom">
   <div class="container text-center">
     <span class="badge bg-warning-subtle text-warning border border-warning-subtle px-3 py-1 rounded-pill mb-2">
-      Financial & Environmental Modeler
+      Multi-Source Financial &amp; Environmental Modeler (₹ / INR)
     </span>
-    <h1 class="fw-bold mb-3">Solar & Carbon Energy Savings Calculator</h1>
-    <p class="text-muted max-w-700 mx-auto mb-0">
-      Dynamically simulate how switching to solar energy reduces your monthly electricity bill, protects against utility tariff inflation, and slashes your household's carbon footprint.
+    <h1 class="fw-bold mb-3">Renewable Energy Savings Calculator</h1>
+    <p class="text-muted max-w-700 mx-auto mb-4">
+      Simulate and compare power generation, solar panel sizing per house, and electricity cost savings in <strong>Indian Rupees (₹)</strong> across <strong>Solar</strong>, <strong>Wind</strong>, <strong>Hydro Electric</strong>, and <strong>Biomass</strong>.
     </p>
+
+    <!-- Energy Source Selector Tabs -->
+    <div class="d-flex flex-wrap justify-content-center gap-2" id="energy-source-tabs" role="tablist">
+      <button type="button" class="btn source-tab-btn active" data-source="all">
+        <i class="bi bi-grid-fill me-1"></i> All Sources (Compare)
+      </button>
+      <button type="button" class="btn source-tab-btn" data-source="solar">
+        <i class="bi bi-sun-fill text-warning me-1"></i> Solar Energy
+      </button>
+      <button type="button" class="btn source-tab-btn" data-source="wind">
+        <i class="bi bi-wind text-info me-1"></i> Wind Energy
+      </button>
+      <button type="button" class="btn source-tab-btn" data-source="hydro">
+        <i class="bi bi-water text-primary me-1"></i> Hydro Electric
+      </button>
+      <button type="button" class="btn source-tab-btn" data-source="biomass">
+        <i class="bi bi-tree-fill text-success me-1"></i> Biomass / Biogas
+      </button>
+    </div>
   </div>
 </div>
 
@@ -23,87 +42,49 @@
       <div class="col-lg-5">
         <div class="calc-card">
           <div class="d-flex align-items-center justify-content-between mb-4 pb-2 border-bottom">
-            <h4 class="fw-bold mb-0 text-dark"><i class="bi bi-sliders text-success me-2"></i> Your Energy Inputs</h4>
-            <span class="badge bg-light text-muted border">Dynamic Sizing</span>
+            <h4 class="fw-bold mb-0 text-dark"><i class="bi bi-sliders text-success me-2"></i> Household Energy Inputs</h4>
+            <span class="badge bg-light text-muted border" id="calc-mode-badge">All Sources</span>
           </div>
 
-          <!-- Input 1: Monthly Bill -->
+          <!-- Shared Input 1: Monthly Bill (INR) -->
           <div class="mb-4">
             <div class="d-flex justify-content-between align-items-center mb-1">
               <label for="input-monthly-bill" class="form-label fw-bold small text-secondary mb-0">
-                Average Monthly Electric Bill ($)
+                Average Monthly Electric Bill (₹)
               </label>
-              <div class="input-group input-group-sm" style="width: 120px;">
-                <span class="input-group-text">$</span>
-                <input type="number" id="input-monthly-bill" class="form-control text-end fw-bold" value="150" min="20" max="2000" step="5">
+              <div class="input-group input-group-sm" style="width: 140px;">
+                <span class="input-group-text">₹</span>
+                <input type="number" id="input-monthly-bill" class="form-control text-end fw-bold" value="3000" min="200" max="50000" step="100">
               </div>
             </div>
-            <input type="range" class="form-range" id="slider-monthly-bill" min="20" max="1000" step="5" value="150">
+            <input type="range" class="form-range" id="slider-monthly-bill" min="500" max="25000" step="100" value="3000">
             <div class="d-flex justify-content-between small text-muted">
-              <span>$20</span>
-              <span>$500</span>
-              <span>$1,000+</span>
+              <span>₹500</span>
+              <span>₹5,000</span>
+              <span>₹25,000+</span>
             </div>
           </div>
 
-          <!-- Input 2: Utility Tariff Rate -->
+          <!-- Shared Input 2: Utility Tariff Rate (INR/kWh) -->
           <div class="mb-4">
             <div class="d-flex justify-content-between align-items-center mb-1">
               <label for="input-tariff-rate" class="form-label fw-bold small text-secondary mb-0">
-                Utility Tariff Rate ($/kWh)
+                Utility Tariff Rate (₹/kWh)
               </label>
-              <div class="input-group input-group-sm" style="width: 120px;">
-                <span class="input-group-text">$</span>
-                <input type="number" id="input-tariff-rate" class="form-control text-end fw-bold" value="0.16" min="0.05" max="0.60" step="0.01">
+              <div class="input-group input-group-sm" style="width: 140px;">
+                <span class="input-group-text">₹</span>
+                <input type="number" id="input-tariff-rate" class="form-control text-end fw-bold" value="7.50" min="1.00" max="25.00" step="0.25">
               </div>
             </div>
-            <input type="range" class="form-range" id="slider-tariff-rate" min="0.05" max="0.50" step="0.01" value="0.16">
+            <input type="range" class="form-range" id="slider-tariff-rate" min="2.00" max="15.00" step="0.25" value="7.50">
             <div class="d-flex justify-content-between small text-muted">
-              <span>$0.05 (Low)</span>
-              <span>$0.16 (Avg)</span>
-              <span>$0.50 (High)</span>
+              <span>₹3.00 (Low)</span>
+              <span>₹7.50 (Avg)</span>
+              <span>₹15.00 (High)</span>
             </div>
           </div>
 
-          <!-- Input 3: Available Roof Space -->
-          <div class="mb-4">
-            <div class="d-flex justify-content-between align-items-center mb-1">
-              <label for="input-roof-area" class="form-label fw-bold small text-secondary mb-0">
-                Available Unshaded Roof Area (sq. ft.)
-              </label>
-              <div class="input-group input-group-sm" style="width: 120px;">
-                <input type="number" id="input-roof-area" class="form-control text-end fw-bold" value="500" min="100" max="5000" step="50">
-                <span class="input-group-text">sq.ft</span>
-              </div>
-            </div>
-            <input type="range" class="form-range" id="slider-roof-area" min="100" max="2500" step="50" value="500">
-            <div class="d-flex justify-content-between small text-muted">
-              <span>100 sq.ft</span>
-              <span>1,200 sq.ft</span>
-              <span>2,500+ sq.ft</span>
-            </div>
-          </div>
-
-          <!-- Input 4: Daily Peak Sunlight Hours -->
-          <div class="mb-4">
-            <div class="d-flex justify-content-between align-items-center mb-1">
-              <label for="input-sunlight" class="form-label fw-bold small text-secondary mb-0">
-                Avg. Daily Peak Sunlight (hours/day)
-              </label>
-              <div class="input-group input-group-sm" style="width: 120px;">
-                <input type="number" id="input-sunlight" class="form-control text-end fw-bold" value="5.0" min="2.5" max="8.0" step="0.1">
-                <span class="input-group-text">hrs</span>
-              </div>
-            </div>
-            <input type="range" class="form-range" id="slider-sunlight" min="2.5" max="7.5" step="0.1" value="5.0">
-            <div class="d-flex justify-content-between small text-muted">
-              <span>3.0 (Cloudy/Northern)</span>
-              <span>5.0 (Moderate)</span>
-              <span>7.0 (Sunny/Desert)</span>
-            </div>
-          </div>
-
-          <!-- Input 5: Clean Energy Offset Percentage -->
+          <!-- Shared Input 3: Clean Energy Offset Percentage -->
           <div class="mb-4">
             <label for="select-offset" class="form-label fw-bold small text-secondary">
               Desired Electric Bill Offset Target
@@ -112,12 +93,160 @@
               <option value="50">50% Offset (Modest system, lower upfront cost)</option>
               <option value="75">75% Offset (Balanced approach)</option>
               <option value="100" selected>100% Net Zero Offset (Recommended)</option>
-              <option value="120">120% Offset (Future-proof for EV / Heat Pump)</option>
+              <option value="120">120% Offset (Future-proof for EV / AC addition)</option>
             </select>
           </div>
 
-          <!-- Status badge for roof space -->
-          <div id="calc-roof-status" class="mb-3 text-center"></div>
+          <!-- Solar-Specific Inputs -->
+          <div class="source-input-group p-3 bg-light rounded-3 border mb-3" data-source-group="solar">
+            <h6 class="fw-bold text-dark mb-3 small text-uppercase">
+              <i class="bi bi-sun-fill text-warning me-1"></i> House Solar Parameters
+            </h6>
+            <div class="mb-3">
+              <div class="d-flex justify-content-between align-items-center mb-1">
+                <label for="input-roof-area" class="form-label fw-semibold small text-secondary mb-0">
+                  Available Roof Area (sq. ft.)
+                </label>
+                <div class="input-group input-group-sm" style="width: 130px;">
+                  <input type="number" id="input-roof-area" class="form-control text-end fw-bold" value="500" min="100" max="5000" step="50">
+                  <span class="input-group-text">sq.ft</span>
+                </div>
+              </div>
+              <input type="range" class="form-range" id="slider-roof-area" min="100" max="2500" step="50" value="500">
+            </div>
+            <div class="mb-3">
+              <div class="d-flex justify-content-between align-items-center mb-1">
+                <label for="input-sunlight" class="form-label fw-semibold small text-secondary mb-0">
+                  Daily Peak Sunlight (hrs/day)
+                </label>
+                <div class="input-group input-group-sm" style="width: 130px;">
+                  <input type="number" id="input-sunlight" class="form-control text-end fw-bold" value="5.0" min="2.5" max="8.0" step="0.1">
+                  <span class="input-group-text">hrs</span>
+                </div>
+              </div>
+              <input type="range" class="form-range" id="slider-sunlight" min="2.5" max="7.5" step="0.1" value="5.0">
+            </div>
+            <div>
+              <div class="d-flex justify-content-between align-items-center mb-1">
+                <label for="input-panel-wattage" class="form-label fw-semibold small text-secondary mb-0">
+                  Panel Rating Built Per House (Watts)
+                </label>
+                <div class="input-group input-group-sm" style="width: 130px;">
+                  <input type="number" id="input-panel-wattage" class="form-control text-end fw-bold" value="400" min="250" max="650" step="10">
+                  <span class="input-group-text">W</span>
+                </div>
+              </div>
+              <input type="range" class="form-range" id="slider-panel-wattage" min="300" max="550" step="10" value="400">
+              <small class="text-muted d-block mt-1">Tier-1 Mono-PERC / Bifacial Panels (330W - 550W)</small>
+            </div>
+          </div>
+
+          <!-- Wind-Specific Inputs -->
+          <div class="source-input-group p-3 bg-light rounded-3 border mb-3" data-source-group="wind">
+            <h6 class="fw-bold text-dark mb-3 small text-uppercase">
+              <i class="bi bi-wind text-info me-1"></i> Wind Energy Parameters
+            </h6>
+            <div class="mb-3">
+              <div class="d-flex justify-content-between align-items-center mb-1">
+                <label for="input-wind-speed" class="form-label fw-semibold small text-secondary mb-0">
+                  Avg. Wind Speed (m/s)
+                </label>
+                <div class="input-group input-group-sm" style="width: 125px;">
+                  <input type="number" id="input-wind-speed" class="form-control text-end fw-bold" value="6.0" min="3.0" max="15.0" step="0.2">
+                  <span class="input-group-text">m/s</span>
+                </div>
+              </div>
+              <input type="range" class="form-range" id="slider-wind-speed" min="3.0" max="12.0" step="0.2" value="6.0">
+            </div>
+            <div>
+              <div class="d-flex justify-content-between align-items-center mb-1">
+                <label for="input-rotor-diameter" class="form-label fw-semibold small text-secondary mb-0">
+                  Turbine Rotor Diameter (m)
+                </label>
+                <div class="input-group input-group-sm" style="width: 125px;">
+                  <input type="number" id="input-rotor-diameter" class="form-control text-end fw-bold" value="6.0" min="2.0" max="25.0" step="0.5">
+                  <span class="input-group-text">m</span>
+                </div>
+              </div>
+              <input type="range" class="form-range" id="slider-rotor-diameter" min="2.0" max="20.0" step="0.5" value="6.0">
+            </div>
+          </div>
+
+          <!-- Hydro-Electric Specific Inputs -->
+          <div class="source-input-group p-3 bg-light rounded-3 border mb-3" data-source-group="hydro">
+            <h6 class="fw-bold text-dark mb-3 small text-uppercase">
+              <i class="bi bi-water text-primary me-1"></i> Hydro Electric Parameters
+            </h6>
+            <div class="mb-3">
+              <div class="d-flex justify-content-between align-items-center mb-1">
+                <label for="input-water-flow" class="form-label fw-semibold small text-secondary mb-0">
+                  Water Flow Rate (L/sec)
+                </label>
+                <div class="input-group input-group-sm" style="width: 125px;">
+                  <input type="number" id="input-water-flow" class="form-control text-end fw-bold" value="45" min="5" max="1000" step="5">
+                  <span class="input-group-text">L/s</span>
+                </div>
+              </div>
+              <input type="range" class="form-range" id="slider-water-flow" min="5" max="300" step="5" value="45">
+            </div>
+            <div>
+              <div class="d-flex justify-content-between align-items-center mb-1">
+                <label for="input-hydro-head" class="form-label fw-semibold small text-secondary mb-0">
+                  Net Vertical Drop / Head (m)
+                </label>
+                <div class="input-group input-group-sm" style="width: 125px;">
+                  <input type="number" id="input-hydro-head" class="form-control text-end fw-bold" value="12" min="2" max="150" step="1">
+                  <span class="input-group-text">m</span>
+                </div>
+              </div>
+              <input type="range" class="form-range" id="slider-hydro-head" min="2" max="60" step="1" value="12">
+            </div>
+          </div>
+
+          <!-- Biomass-Specific Inputs -->
+          <div class="source-input-group p-3 bg-light rounded-3 border mb-4" data-source-group="biomass">
+            <h6 class="fw-bold text-dark mb-3 small text-uppercase">
+              <i class="bi bi-tree-fill text-success me-1"></i> Biomass / Biogas Parameters
+            </h6>
+            <div class="mb-3">
+              <div class="d-flex justify-content-between align-items-center mb-1">
+                <label for="input-daily-feedstock" class="form-label fw-semibold small text-secondary mb-0">
+                  Daily Organic Feedstock (kg/day)
+                </label>
+                <div class="input-group input-group-sm" style="width: 125px;">
+                  <input type="number" id="input-daily-feedstock" class="form-control text-end fw-bold" value="50" min="5" max="2000" step="5">
+                  <span class="input-group-text">kg/d</span>
+                </div>
+              </div>
+              <input type="range" class="form-range" id="slider-daily-feedstock" min="5" max="500" step="5" value="50">
+            </div>
+            <div>
+              <label for="select-feedstock-type" class="form-label fw-semibold small text-secondary mb-1">
+                Feedstock Type
+              </label>
+              <select id="select-feedstock-type" class="form-select form-select-sm">
+                <option value="agricultural" selected>Crop &amp; Agricultural Residue (0.42 m³/kg)</option>
+                <option value="manure">Livestock Manure (0.30 m³/kg)</option>
+                <option value="food_waste">Food &amp; Municipal Organics (0.50 m³/kg)</option>
+              </select>
+            </div>
+          </div>
+
+          <!-- Feasibility status badge -->
+          <div id="calc-feasibility-status" class="mb-3 text-center"></div>
+
+          <!-- Save Source Selector (visible in All Sources mode) -->
+          <div id="save-source-picker" class="mb-2">
+            <label for="select-save-source" class="form-label small fw-semibold text-secondary mb-1">
+              Source to Save to Profile
+            </label>
+            <select id="select-save-source" class="form-select form-select-sm">
+              <option value="solar">Solar Energy</option>
+              <option value="wind">Wind Energy</option>
+              <option value="hydro">Hydro Electric</option>
+              <option value="biomass">Biomass / Biogas</option>
+            </select>
+          </div>
 
           <!-- Action Buttons -->
           <div class="d-grid gap-2">
@@ -141,106 +270,341 @@
 
       <!-- Results & Visual Graphs Column -->
       <div class="col-lg-7">
-        <!-- Results Hero Box -->
-        <div class="calc-result-box mb-4">
-          <div class="d-flex justify-content-between align-items-center mb-3">
-            <span class="badge bg-white bg-opacity-20 text-white border border-white border-opacity-25 px-3 py-1">
-              Estimated System Specification
-            </span>
-            <small class="text-white-50"><i class="bi bi-clock-history me-1"></i> Live dynamic calculation</small>
+        
+        <!-- FEATURED: SOLAR HOUSE POWER GENERATION & COST VS USAGE COMPARISON -->
+        <div class="p-4 bg-white rounded-4 border shadow-sm mb-4">
+          <div class="d-flex justify-content-between align-items-center mb-3 pb-2 border-bottom">
+            <div>
+              <h5 class="fw-bold mb-0 text-dark">
+                <i class="bi bi-house-door-fill text-warning me-2"></i> Household Solar Power &amp; Cost vs. Usage Comparison
+              </h5>
+              <small class="text-muted">Total power generation after building solar panels compared to current grid electricity usage</small>
+            </div>
+            <span class="badge bg-warning text-dark fw-bold">Live Model</span>
           </div>
 
-          <div class="row g-3 text-center mb-4">
-            <div class="col-sm-4 col-6">
-              <div class="p-3 bg-black bg-opacity-25 rounded-3">
-                <div class="calc-metric-value" id="calc-recommended-kw">5.8 kW</div>
-                <div class="calc-metric-sub">Recommended System</div>
+          <!-- BESCOM Per-House Report Callout -->
+          <div class="p-3 mb-4 rounded-3 border d-flex flex-wrap justify-content-between align-items-center gap-2" style="background: linear-gradient(135deg, #ecfdf5 0%, #f0fdf4 100%); border-color: #a7f3d0 !important;">
+            <div>
+              <span class="badge bg-success mb-1">Bangalore Electricity Supply (BESCOM)</span>
+              <h6 class="fw-bold text-dark mb-0">Generate Official Per-House Solar vs. BESCOM Comparison Report</h6>
+              <small class="text-muted">Detailed audit with Karnataka KERC domestic slab tariffs, transformer load relief, and formal awareness petition.</small>
+            </div>
+            <a href="{{ url_for('bescom_report') }}" class="btn btn-sm btn-emerald fw-semibold shadow-sm">
+              <i class="bi bi-file-earmark-text-fill me-1"></i> Open BESCOM Report
+            </a>
+          </div>
+
+          <!-- Section 1: Total Power Generated After Building Solar Panels Per House -->
+          <div class="mb-4">
+            <h6 class="fw-bold text-uppercase small text-secondary mb-2">
+              <i class="bi bi-lightning-charge-fill text-warning me-1"></i> 1. Total Power Generated After Building Solar Panels (Per House)
+            </h6>
+            <div class="row g-2 text-center">
+              <div class="col-md-4 col-6">
+                <div class="p-3 bg-light rounded-3 border h-100">
+                  <div class="text-secondary small fw-semibold">Panels Built</div>
+                  <div class="fw-bold fs-5 text-dark" id="solar-house-panels-count">8 Panels</div>
+                  <small class="text-muted" id="solar-house-built-kw">3.2 kW Capacity</small>
+                </div>
+              </div>
+              <div class="col-md-4 col-6">
+                <div class="p-3 bg-light rounded-3 border h-100">
+                  <div class="text-secondary small fw-semibold">Daily Power Output</div>
+                  <div class="fw-bold fs-5 text-warning" id="solar-house-daily-power">12.5 kWh/day</div>
+                  <small class="text-muted">Units generated per day</small>
+                </div>
+              </div>
+              <div class="col-md-4 col-6">
+                <div class="p-3 bg-light rounded-3 border h-100">
+                  <div class="text-secondary small fw-semibold">Monthly Power Output</div>
+                  <div class="fw-bold fs-5 text-success" id="solar-house-monthly-power">375 kWh/mo</div>
+                  <small class="text-muted">Units generated per month</small>
+                </div>
+              </div>
+              <div class="col-md-4 col-6">
+                <div class="p-3 bg-light rounded-3 border h-100">
+                  <div class="text-secondary small fw-semibold">Annual Power Output</div>
+                  <div class="fw-bold fs-5 text-primary" id="solar-house-annual-power">4,500 kWh/yr</div>
+                  <small class="text-muted">Total clean electricity/year</small>
+                </div>
+              </div>
+              <div class="col-md-4 col-6">
+                <div class="p-3 bg-light rounded-3 border h-100">
+                  <div class="text-secondary small fw-semibold">25-Yr Lifetime Power</div>
+                  <div class="fw-bold fs-5 text-dark" id="solar-house-lifetime-power">1,12,500 kWh</div>
+                  <small class="text-muted">Total lifecycle generation</small>
+                </div>
+              </div>
+              <div class="col-md-4 col-6">
+                <div class="p-3 bg-light rounded-3 border h-100">
+                  <div class="text-secondary small fw-semibold">House Solar Coverage</div>
+                  <div class="fw-bold fs-5 text-emerald" style="color: #059669;" id="solar-house-coverage-pct">100%</div>
+                  <small class="text-muted">Of consumption met by solar</small>
+                </div>
               </div>
             </div>
-            <div class="col-sm-4 col-6">
-              <div class="p-3 bg-black bg-opacity-25 rounded-3">
-                <div class="calc-metric-value" id="calc-monthly-savings">$135</div>
-                <div class="calc-metric-sub">Monthly Bill Savings</div>
+
+            <!-- Solar coverage visual meter -->
+            <div class="mt-3">
+              <div class="d-flex justify-content-between small text-secondary mb-1">
+                <span>Household Usage vs. Solar Generation</span>
+                <span class="fw-bold text-success" id="solar-house-coverage-pct">100%</span>
               </div>
-            </div>
-            <div class="col-sm-4 col-12">
-              <div class="p-3 bg-black bg-opacity-25 rounded-3">
-                <div class="calc-metric-value" id="calc-annual-savings">$1,620</div>
-                <div class="calc-metric-sub">Est. Annual Savings</div>
+              <div class="progress" style="height: 14px;">
+                <div class="progress-bar bg-success progress-bar-striped progress-bar-animated" id="solar-coverage-progress" role="progressbar" style="width: 100%;">
+                  100% Covered by Solar
+                </div>
               </div>
             </div>
           </div>
 
-          <div class="row g-3 text-center">
-            <div class="col-md-3 col-6">
-              <div class="p-2 bg-white bg-opacity-10 rounded-2">
-                <small class="d-block text-white-50">Panels Needed</small>
-                <strong class="text-white fs-6" id="calc-panels-count">15 Panels (400W)</strong>
+          <!-- Section 2: Estimated Cost Compared to Solar Generated Current Usage -->
+          <div>
+            <h6 class="fw-bold text-uppercase small text-secondary mb-2">
+              <i class="bi bi-cash-coin text-success me-1"></i> 2. Estimated Cost Compared to Current Electricity Usage
+            </h6>
+            
+            <div class="row g-2 mb-3">
+              <!-- Comparison Card A: Per Unit Cost Comparison -->
+              <div class="col-md-6">
+                <div class="p-3 rounded-3 border bg-light h-100">
+                  <div class="d-flex justify-content-between align-items-center mb-2">
+                    <span class="fw-bold small text-dark"><i class="bi bi-tag-fill text-primary me-1"></i> Cost Per Unit (₹/kWh)</span>
+                    <span class="badge bg-success-subtle text-success border border-success-subtle" id="compare-unit-savings-pct">72% cheaper</span>
+                  </div>
+                  <div class="d-flex justify-content-between align-items-center py-1 border-bottom">
+                    <span class="small text-muted">BESCOM Grid Tariff (LT-2a):</span>
+                    <span class="fw-bold text-danger" id="compare-grid-rate">₹7.50/kWh</span>
+                  </div>
+                  <div class="d-flex justify-content-between align-items-center py-1">
+                    <span class="small text-muted">Solar Generated (LCOE):</span>
+                    <span class="fw-bold text-success" id="compare-solar-lcoe">₹2.10/kWh</span>
+                  </div>
+                  <small class="text-muted d-block mt-1" style="font-size: 0.75rem;">Solar electricity costs a fraction of rising grid tariffs over 25 years.</small>
+                </div>
               </div>
-            </div>
-            <div class="col-md-3 col-6">
-              <div class="p-2 bg-white bg-opacity-10 rounded-2">
-                <small class="d-block text-white-50">Solar Generation</small>
-                <strong class="text-white fs-6" id="calc-solar-gen">720 kWh/mo</strong>
+
+              <!-- Comparison Card B: Monthly Bill Comparison -->
+              <div class="col-md-6">
+                <div class="p-3 rounded-3 border bg-light h-100">
+                  <div class="d-flex justify-content-between align-items-center mb-2">
+                    <span class="fw-bold small text-dark"><i class="bi bi-wallet2 text-success me-1"></i> Monthly Expenditure</span>
+                    <span class="badge bg-emerald-subtle text-success border border-success" id="compare-monthly-savings">₹2,850/mo saved</span>
+                  </div>
+                  <div class="d-flex justify-content-between align-items-center py-1 border-bottom">
+                    <span class="small text-muted">Current Monthly Bill:</span>
+                    <span class="fw-bold text-danger" id="compare-current-bill">₹3,000/mo</span>
+                  </div>
+                  <div class="d-flex justify-content-between align-items-center py-1">
+                    <span class="small text-muted">New Bill With Solar:</span>
+                    <span class="fw-bold text-primary" id="compare-solar-bill">₹150/mo</span>
+                  </div>
+                  <small class="text-muted d-block mt-1" style="font-size: 0.75rem;">Annual savings: <strong class="text-success" id="compare-annual-savings">₹34,200/yr</strong></small>
+                </div>
               </div>
-            </div>
-            <div class="col-md-3 col-6">
-              <div class="p-2 bg-white bg-opacity-10 rounded-2">
-                <small class="d-block text-white-50">Est. Payback</small>
-                <strong class="text-white fs-6" id="calc-payback-years">6.2 Years</strong>
+
+              <!-- Comparison Card C: Energy Volume Comparison -->
+              <div class="col-md-6">
+                <div class="p-3 rounded-3 border bg-light h-100">
+                  <div class="d-flex justify-content-between align-items-center mb-2">
+                    <span class="fw-bold small text-dark"><i class="bi bi-speedometer2 text-info me-1"></i> Energy Volume (kWh/mo)</span>
+                  </div>
+                  <div class="d-flex justify-content-between align-items-center py-1 border-bottom">
+                    <span class="small text-muted">Current Monthly Usage:</span>
+                    <span class="fw-bold text-dark" id="compare-current-usage">400 kWh/mo</span>
+                  </div>
+                  <div class="d-flex justify-content-between align-items-center py-1">
+                    <span class="small text-muted">Solar Generated Power:</span>
+                    <span class="fw-bold text-warning" id="compare-solar-generation">400 kWh/mo</span>
+                  </div>
+                  <small class="text-muted d-block mt-1" style="font-size: 0.75rem;">Surplus electricity can be fed back to the grid under Net Metering.</small>
+                </div>
               </div>
-            </div>
-            <div class="col-md-3 col-6">
-              <div class="p-2 bg-white bg-opacity-10 rounded-2">
-                <small class="d-block text-white-50">Net System Cost</small>
-                <strong class="text-white fs-6" id="calc-net-cost">$11,368</strong>
+
+              <!-- Comparison Card D: Capital Investment & Return -->
+              <div class="col-md-6">
+                <div class="p-3 rounded-3 border bg-light h-100">
+                  <div class="d-flex justify-content-between align-items-center mb-2">
+                    <span class="fw-bold small text-dark"><i class="bi bi-graph-up-arrow text-emerald me-1"></i> Investment &amp; ROI</span>
+                    <span class="badge bg-primary-subtle text-primary border border-primary-subtle" id="compare-payback-years">2.9 Years Payback</span>
+                  </div>
+                  <div class="d-flex justify-content-between align-items-center py-1 border-bottom">
+                    <span class="small text-muted">System Cost / Subsidy:</span>
+                    <span class="fw-bold text-dark"><span id="compare-gross-cost">₹1,76,000</span> (<span class="text-success" id="compare-subsidy">-₹78,000</span>)</span>
+                  </div>
+                  <div class="d-flex justify-content-between align-items-center py-1">
+                    <span class="small text-muted">Net Out-of-Pocket Cost:</span>
+                    <span class="fw-bold text-primary" id="compare-net-cost">₹98,000</span>
+                  </div>
+                  <small class="text-muted d-block mt-1" style="font-size: 0.75rem;">25-Yr Net Profit: <strong class="text-success" id="compare-lifetime-profit">₹7,57,000</strong> (ROI: <span id="compare-lifetime-roi">640%</span>)</small>
+                </div>
               </div>
             </div>
           </div>
         </div>
 
-        <!-- Environmental Impact Equivalencies -->
-        <div class="p-4 bg-white rounded-4 border shadow-sm mb-4">
-          <h5 class="fw-bold mb-3 text-dark"><i class="bi bi-shield-check text-success me-2"></i> Estimated Carbon Offset & Environmental Dividend</h5>
-          <div class="row g-3 text-center">
-            <div class="col-4">
-              <div class="p-3 bg-success-subtle rounded-3 border border-success-subtle">
-                <i class="bi bi-cloud-slash-fill text-success fs-3"></i>
-                <div class="fw-bold fs-5 text-dark mt-2" id="calc-co2-tons">6.1 Tons</div>
-                <small class="text-muted">CO₂ Avoided / Year</small>
+        <!-- ALL-SOURCES COMPARISON VIEW -->
+        <div id="all-sources-view">
+          <!-- Household Demand Banner -->
+          <div class="p-4 rounded-4 text-white mb-4 shadow-sm" style="background: linear-gradient(135deg, #064e3b 0%, #0f172a 100%);">
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+              <span class="badge bg-white bg-opacity-20 text-white border border-white border-opacity-25 px-3 py-1">
+                All-Source Clean Energy Comparison
+              </span>
+              <small class="text-white-50"><i class="bi bi-lightning-charge-fill text-warning me-1"></i> Live simulation in Indian Rupees (₹)</small>
+            </div>
+            <div class="row g-3 text-center">
+              <div class="col-4">
+                <div class="p-2 bg-black bg-opacity-25 rounded-3">
+                  <div class="fw-bold fs-4 text-emerald" id="all-monthly-bill" style="color: #34d399;">₹3,000</div>
+                  <small class="text-white-50">Current Bill/mo</small>
+                </div>
+              </div>
+              <div class="col-4">
+                <div class="p-2 bg-black bg-opacity-25 rounded-3">
+                  <div class="fw-bold fs-4 text-info" id="all-monthly-kwh">400 kWh</div>
+                  <small class="text-white-50">Monthly Usage</small>
+                </div>
+              </div>
+              <div class="col-4">
+                <div class="p-2 bg-black bg-opacity-25 rounded-3">
+                  <div class="fw-bold fs-4 text-warning" id="all-annual-kwh">4,800 kWh</div>
+                  <small class="text-white-50">Annual Usage</small>
+                </div>
               </div>
             </div>
-            <div class="col-4">
-              <div class="p-3 bg-emerald-subtle rounded-3 border border-success-subtle" style="background-color: #ecfdf5;">
-                <i class="bi bi-tree-fill text-success fs-3"></i>
-                <div class="fw-bold fs-5 text-dark mt-2" id="calc-trees-count">98 Trees</div>
-                <small class="text-muted">Equivalent Planted</small>
+          </div>
+
+          <!-- 4 Source Cards -->
+          <div class="row g-3 mb-4" id="all-sources-cards"></div>
+
+          <!-- Detailed Side-by-Side Comparison Table -->
+          <div class="p-4 bg-white rounded-4 border shadow-sm mb-4">
+            <h5 class="fw-bold mb-1 text-dark"><i class="bi bi-table text-success me-2"></i> Side-by-Side Comparison Matrix</h5>
+            <p class="text-muted small mb-3">Comparing capacity, cost in ₹, payback, carbon offset, and site feasibility across Solar, Wind, Hydro Electric, and Biomass.</p>
+            <div class="table-responsive">
+              <table class="table table-hover align-middle mb-0 small">
+                <thead class="table-light">
+                  <tr>
+                    <th>Energy Source</th>
+                    <th>System Size</th>
+                    <th>Annual Savings (₹)</th>
+                    <th>Net Cost (₹)</th>
+                    <th>Payback</th>
+                    <th>CO₂ Saved</th>
+                    <th>Site Status</th>
+                  </tr>
+                </thead>
+                <tbody id="all-sources-table-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- SINGLE-SOURCE HERO & ENVIRONMENTAL VIEW -->
+        <div id="single-source-view" class="d-none">
+          <!-- Results Hero Box -->
+          <div class="calc-result-box mb-4">
+            <div class="d-flex justify-content-between align-items-center mb-3">
+              <span class="badge bg-white bg-opacity-20 text-white border border-white border-opacity-25 px-3 py-1" id="calc-source-badge">
+                Estimated System Specification
+              </span>
+              <small class="text-white-50"><i class="bi bi-clock-history me-1"></i> Live dynamic calculation</small>
+            </div>
+
+            <div class="row g-3 text-center mb-4">
+              <div class="col-sm-4 col-6">
+                <div class="p-3 bg-black bg-opacity-25 rounded-3">
+                  <div class="calc-metric-value" id="calc-recommended-kw">3.2 kW</div>
+                  <div class="calc-metric-sub">Recommended System</div>
+                </div>
+              </div>
+              <div class="col-sm-4 col-6">
+                <div class="p-3 bg-black bg-opacity-25 rounded-3">
+                  <div class="calc-metric-value" id="calc-monthly-savings">₹2,850</div>
+                  <div class="calc-metric-sub">Monthly Bill Savings</div>
+                </div>
+              </div>
+              <div class="col-sm-4 col-12">
+                <div class="p-3 bg-black bg-opacity-25 rounded-3">
+                  <div class="calc-metric-value" id="calc-annual-savings">₹34,200</div>
+                  <div class="calc-metric-sub">Est. Annual Savings</div>
+                </div>
               </div>
             </div>
-            <div class="col-4">
-              <div class="p-3 bg-info-subtle rounded-3 border border-info-subtle">
-                <i class="bi bi-fuel-pump-fill text-info fs-3"></i>
-                <div class="fw-bold fs-5 text-dark mt-2" id="calc-car-miles">15,120</div>
-                <small class="text-muted">Car Miles Avoided</small>
+
+            <div class="row g-3 text-center">
+              <div class="col-md-3 col-6">
+                <div class="p-2 bg-white bg-opacity-10 rounded-2">
+                  <small class="d-block text-white-50" id="calc-unit-label">Sizing Detail</small>
+                  <strong class="text-white fs-6" id="calc-unit-summary">8 Panels (400W)</strong>
+                </div>
+              </div>
+              <div class="col-md-3 col-6">
+                <div class="p-2 bg-white bg-opacity-10 rounded-2">
+                  <small class="d-block text-white-50">Est. Generation</small>
+                  <strong class="text-white fs-6" id="calc-generation">375 kWh/mo</strong>
+                </div>
+              </div>
+              <div class="col-md-3 col-6">
+                <div class="p-2 bg-white bg-opacity-10 rounded-2">
+                  <small class="d-block text-white-50">Est. Payback</small>
+                  <strong class="text-white fs-6" id="calc-payback-years">2.9 Years</strong>
+                </div>
+              </div>
+              <div class="col-md-3 col-6">
+                <div class="p-2 bg-white bg-opacity-10 rounded-2">
+                  <small class="d-block text-white-50">Net System Cost</small>
+                  <strong class="text-white fs-6" id="calc-net-cost">₹98,000</strong>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Environmental Impact Equivalencies -->
+          <div class="p-4 bg-white rounded-4 border shadow-sm mb-4">
+            <h5 class="fw-bold mb-3 text-dark"><i class="bi bi-shield-check text-success me-2"></i> Estimated Carbon Offset &amp; Environmental Dividend</h5>
+            <div class="row g-3 text-center">
+              <div class="col-4">
+                <div class="p-3 bg-success-subtle rounded-3 border border-success-subtle">
+                  <i class="bi bi-cloud-slash-fill text-success fs-3"></i>
+                  <div class="fw-bold fs-5 text-dark mt-2" id="calc-co2-tons">3.7 Tons</div>
+                  <small class="text-muted">CO₂ Avoided / Year</small>
+                </div>
+              </div>
+              <div class="col-4">
+                <div class="p-3 bg-emerald-subtle rounded-3 border border-success-subtle" style="background-color: #ecfdf5;">
+                  <i class="bi bi-tree-fill text-success fs-3"></i>
+                  <div class="fw-bold fs-5 text-dark mt-2" id="calc-trees-count">170 Trees</div>
+                  <small class="text-muted">Equivalent Planted</small>
+                </div>
+              </div>
+              <div class="col-4">
+                <div class="p-3 bg-info-subtle rounded-3 border border-info-subtle">
+                  <i class="bi bi-fuel-pump-fill text-info fs-3"></i>
+                  <div class="fw-bold fs-5 text-dark mt-2" id="calc-car-miles">9,176</div>
+                  <small class="text-muted">Car Miles Avoided</small>
+                </div>
               </div>
             </div>
           </div>
         </div>
 
-        <!-- Chart 1: Monthly Cost Comparison -->
+        <!-- Chart 1: Monthly Cost / Source Comparison -->
         <div class="p-4 bg-white rounded-4 border shadow-sm mb-4">
-          <h5 class="fw-bold mb-1 text-dark"><i class="bi bi-bar-chart-fill text-primary me-2"></i> Monthly Electricity Bill Comparison</h5>
-          <p class="text-muted small mb-3">Comparing your current grid bill versus your projected bill with rooftop solar panels.</p>
-          <div style="height: 260px;">
+          <h5 class="fw-bold mb-1 text-dark" id="chart1-title"><i class="bi bi-bar-chart-fill text-primary me-2"></i> Monthly Bill &amp; Savings Comparison (₹)</h5>
+          <p class="text-muted small mb-3" id="chart1-subtitle">Comparing monthly savings and remaining utility bill in ₹ across renewable energy sources.</p>
+          <div style="height: 270px;">
             <canvas id="monthlyCostChart"></canvas>
           </div>
         </div>
 
         <!-- Chart 2: 25-Year Cumulative Savings Projection -->
         <div class="p-4 bg-white rounded-4 border shadow-sm">
-          <h5 class="fw-bold mb-1 text-dark"><i class="bi bi-graph-up-arrow text-success me-2"></i> 25-Year Cumulative Savings Projection</h5>
-          <p class="text-muted small mb-3">Simulates 25-year total avoided energy expenditures factoring in a standard 3% annual utility rate escalation.</p>
-          <div style="height: 280px;">
+          <h5 class="fw-bold mb-1 text-dark" id="chart2-title"><i class="bi bi-graph-up-arrow text-success me-2"></i> 25-Year Cumulative Savings Projection (₹)</h5>
+          <p class="text-muted small mb-3" id="chart2-subtitle">Simulates 25-year cumulative avoided electricity costs factoring in 3% annual utility rate escalation.</p>
+          <div style="height: 290px;">
             <canvas id="projectionChart"></canvas>
           </div>
         </div>
@@ -256,6 +620,7 @@
             <thead class="table-light">
               <tr>
                 <th>Date</th>
+                <th>Energy Source</th>
                 <th>Monthly Bill</th>
                 <th>Recommended System</th>
                 <th>Monthly Savings</th>
@@ -268,10 +633,20 @@
               {% for item in user_calculations %}
                 <tr>
                   <td class="small text-muted">{{ item.created_at.strftime('%b %d, %Y') }}</td>
-                  <td class="fw-bold">${{ "%.0f"|format(item.monthly_bill) }}</td>
-                  <td><span class="badge bg-light text-dark border">{{ item.recommended_kw }} kW</span></td>
-                  <td class="text-success fw-bold">${{ "%.0f"|format(item.monthly_savings) }}/mo</td>
-                  <td class="text-success fw-bold">${{ "%.0f"|format(item.annual_savings) }}/yr</td>
+                  <td>
+                    <span class="badge bg-success-subtle text-success border border-success-subtle">
+                      {{ item.energy_source or 'Solar' }}
+                    </span>
+                  </td>
+                  <td class="fw-bold">₹{{ "%.0f"|format(item.monthly_bill) }}</td>
+                  <td>
+                    <span class="badge bg-light text-dark border">{{ item.recommended_kw }} kW</span>
+                    {% if item.source_details %}
+                      <small class="d-block text-muted">{{ item.source_details }}</small>
+                    {% endif %}
+                  </td>
+                  <td class="text-success fw-bold">₹{{ "%.0f"|format(item.monthly_savings) }}/mo</td>
+                  <td class="text-success fw-bold">₹{{ "%.0f"|format(item.annual_savings) }}/yr</td>
                   <td>{{ item.co2_reduction_tons }} Tons/yr</td>
                   <td>{{ item.payback_years }} Years</td>
                 </tr>

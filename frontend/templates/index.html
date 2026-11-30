@@ -187,9 +187,9 @@
         <span class="badge bg-warning-subtle text-warning border border-warning-subtle px-3 py-1 rounded-pill mb-2">
           Interactive Tool
         </span>
-        <h2 class="fw-bold mb-3">How Much Could Your Household Save With Solar?</h2>
+        <h2 class="fw-bold mb-3">How Much Could Your Household Save With Clean Energy?</h2>
         <p class="text-muted mb-4">
-          Our dynamic <strong>Solar & Carbon Savings Calculator</strong> assesses your average monthly electric bill, local solar irradiance, and roof area to estimate:
+          Our dynamic <strong>Multi-Source Renewable Energy Calculator</strong> compares <strong>Solar</strong>, <strong>Wind</strong>, <strong>Hydro Electric</strong>, and <strong>Biomass</strong> systems based on your electricity bill and site conditions to estimate:
         </p>
         <div class="row g-3 mb-4">
           <div class="col-sm-6">
@@ -207,9 +207,14 @@
             </div>
           </div>
         </div>
-        <a href="{{ url_for('calculator') }}" class="btn btn-emerald btn-lg">
-          <i class="bi bi-calculator me-2"></i> Launch Savings Calculator
-        </a>
+        <div class="d-flex flex-wrap gap-2">
+          <a href="{{ url_for('calculator') }}" class="btn btn-emerald btn-lg">
+            <i class="bi bi-calculator me-2"></i> Launch Savings Calculator
+          </a>
+          <a href="{{ url_for('bescom_report') }}" class="btn btn-outline-light btn-lg">
+            <i class="bi bi-file-earmark-bar-graph me-2"></i> Solar vs BESCOM Report
+          </a>
+        </div>
       </div>
       <div class="col-lg-6">
         <div class="calc-result-box text-center">
@@ -219,7 +224,7 @@
           <div class="row g-3">
             <div class="col-6">
               <div class="p-3 bg-black bg-opacity-25 rounded-3">
-                <div class="calc-metric-value">$1,850</div>
+                <div class="calc-metric-value">₹54,000</div>
                 <div class="calc-metric-sub">Est. Annual Bill Savings</div>
               </div>
             </div>

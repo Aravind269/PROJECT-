@@ -11,15 +11,15 @@
           <div class="text-center mb-4">
             <img src="{{ url_for('static', filename='img/logo.svg') }}" alt="Logo" class="mb-3" style="height: 48px;">
             <h3 class="fw-bold text-dark">Member Log In</h3>
-            <p class="text-muted small">Access your saved calculations, community discussions, and proposed projects.</p>
+            <p class="text-muted small">Sign in to access the Community Renewable Energy Portal, multi-source calculators, and local projects.</p>
           </div>
 
-          <form action="{{ url_for('login', next=request.args.get('next')) }}" method="POST">
+          <form action="{{ url_for('login', next=request.args.get('next')) }}" method="POST" id="login-form">
             <div class="mb-3">
               <label class="form-label fw-semibold small text-dark">Email Address</label>
               <div class="input-group">
                 <span class="input-group-text bg-light"><i class="bi bi-envelope"></i></span>
-                <input type="email" name="email" class="form-control" placeholder="name@example.com" value="{{ email if email else '' }}" required autofocus>
+                <input type="email" name="email" id="login-email" class="form-control" placeholder="name@example.com" value="{{ email if email else '' }}" required autofocus>
               </div>
             </div>
 
@@ -29,7 +29,7 @@
               </div>
               <div class="input-group">
                 <span class="input-group-text bg-light"><i class="bi bi-lock"></i></span>
-                <input type="password" name="password" class="form-control" placeholder="••••••••" required>
+                <input type="password" name="password" id="login-password" class="form-control" placeholder="••••••••" required>
               </div>
             </div>
 
@@ -40,10 +40,18 @@
 
           <!-- Demo Credentials Helper -->
           <div class="p-3 bg-light rounded-3 border mb-3 small">
-            <strong class="d-block text-secondary mb-1"><i class="bi bi-info-circle-fill text-primary me-1"></i> Demo Credentials:</strong>
-            <div class="text-muted">
+            <strong class="d-block text-secondary mb-2"><i class="bi bi-info-circle-fill text-primary me-1"></i> Demo Credentials:</strong>
+            <div class="text-muted mb-2">
               Admin: <code>elena@greenportal.org</code> / <code>admin123</code><br>
               Member: <code>marcus@cleanenergy.org</code> / <code>green123</code>
+            </div>
+            <div class="d-flex gap-2">
+              <button type="button" class="btn btn-sm btn-outline-secondary flex-fill" onclick="document.getElementById('login-email').value='elena@greenportal.org';document.getElementById('login-password').value='admin123';">
+                Fill Admin
+              </button>
+              <button type="button" class="btn btn-sm btn-outline-success flex-fill" onclick="document.getElementById('login-email').value='marcus@cleanenergy.org';document.getElementById('login-password').value='green123';">
+                Fill Member
+              </button>
             </div>
           </div>
 
