@@ -27,6 +27,7 @@ from flask import (
     flash, session, jsonify, g, abort
 )
 from sqlalchemy import inspect, text
+from sqlalchemy.exc import IntegrityError
 from config import Config
 from models import (
     db, User, Project, CommunityPost, PostComment,
@@ -80,14 +81,17 @@ def _calculate_source_metrics(
     """Compute unified financial, environmental, and 25-year metrics for any energy source in INR."""
     monthly_generation_kwh = round(annual_generation_kwh / 12.0, 1)
     monthly_value = monthly_generation_kwh * tariff_rate
-    min_grid_fee = min(150.0, max(50.0, round(monthly_bill * 0.05, 2))) if tariff_rate >= 1.0 else min(12.0, round(monthly_bill * 0.1, 2))
+    min_grid_fee = min(150.0, max(50.0, round(monthly_bill * 0.05, 2)))
     new_monthly_bill = max(min_grid_fee, round(monthly_bill - monthly_value, 2))
     monthly_savings = max(0.0, round(monthly_bill - new_monthly_bill, 2))
     annual_savings = round(monthly_savings * 12.0, 2)
 
     gross_cost = recommended_kw * 1000.0 * cost_per_watt
-    subsidy_amount = round(gross_cost * incentive_rate, 0)
-    net_system_cost = round(gross_cost - subsidy_amount, 0)
+    if extra_fields and extra_fields.get('solar_subsidy') is not None:
+        subsidy_amount = round(float(extra_fields['solar_subsidy']), 0)
+    else:
+        subsidy_amount = round(gross_cost * incentive_rate, 0)
+    net_system_cost = max(100.0, round(gross_cost - subsidy_amount, 0))
     payback_years = round(net_system_cost / annual_savings, 1) if annual_savings > 0 else 0.0
 
     # Levelized Cost of Energy (LCOE) per unit / kWh over 25 years
@@ -99,7 +103,10 @@ def _calculate_source_metrics(
     roi_pct = round((lifetime_net_profit / max(1.0, net_system_cost)) * 100.0, 1)
 
     daily_generation_kwh = round(annual_generation_kwh / 365.0, 1)
+    monthly_usage_kwh = annual_kwh / 12.0
     coverage_pct = round((annual_generation_kwh / max(1.0, annual_kwh)) * 100.0, 1)
+    monthly_lcoe_cost = round(monthly_generation_kwh * lcoe_per_kwh, 2)
+    monthly_usage_balance_kwh = round(monthly_generation_kwh - monthly_usage_kwh, 1)
 
     annual_co2_saved_tons = round(annual_generation_kwh * (co2_kg_per_kwh / 1000.0), 2)
     trees_equivalent = int(round(annual_co2_saved_tons * 1000.0 / 21.77))
@@ -121,6 +128,9 @@ def _calculate_source_metrics(
         'new_monthly_bill': new_monthly_bill,
         'monthly_savings': monthly_savings,
         'annual_savings': annual_savings,
+        'monthly_solar_value': round(monthly_value, 2),
+        'monthly_lcoe_cost': monthly_lcoe_cost,
+        'monthly_usage_balance_kwh': monthly_usage_balance_kwh,
         'gross_cost': round(gross_cost, 0),
         'subsidy_amount': subsidy_amount,
         'net_system_cost': net_system_cost,
@@ -141,11 +151,11 @@ def _calculate_source_metrics(
 
 
 def compute_all_energy_sources(data):
-    """Calculate renewable energy sizing and savings across Solar, Wind, Hydro, and Biomass."""
+    """Calculate renewable energy sizing and savings across Solar, Wind, Hydro, and Biomass in INR."""
     # Monthly bill in INR: defaults to ₹3,000, accepts custom input
-    monthly_bill = max(10.0, float(data.get('monthly_bill', 3000.0)))
-    # Tariff rate in INR/kWh: defaults to ₹7.50 / kWh, supports any rate
-    tariff_rate = max(0.04, min(100.0, float(data.get('tariff_rate', 7.50))))
+    monthly_bill = max(100.0, float(data.get('monthly_bill', 3000.0)))
+    # Tariff rate in INR/kWh: defaults to ₹7.50 / kWh
+    tariff_rate = max(1.0, min(100.0, float(data.get('tariff_rate', 7.50))))
     offset_pct = max(0.2, min(2.0, float(data.get('offset_percentage', 100.0)) / 100.0))
 
     # Source-specific parameters with sensible defaults
@@ -175,59 +185,55 @@ def compute_all_energy_sources(data):
     daily_kwh = monthly_kwh / 30.0
     target_annual_kwh = annual_kwh * offset_pct
 
-    # Indian benchmark costs in INR (₹/Watt).
-    # If legacy USD values provided (<1.0 tariff), scale accordingly.
-    is_legacy_usd = tariff_rate < 1.0
-    solar_cost_per_watt = 2.80 if is_legacy_usd else 55.0  # ₹55/W benchmark in India
-    wind_cost_per_watt = 3.20 if is_legacy_usd else 65.0   # ₹65/W
-    hydro_cost_per_watt = 3.50 if is_legacy_usd else 75.0  # ₹75/W
-    biomass_cost_per_watt = 3.80 if is_legacy_usd else 80.0 # ₹80/W
+    # Indian benchmark installation costs in INR (₹/Watt)
+    solar_cost_per_watt = 55.0   # ₹55/W rooftop solar benchmark in India
+    wind_cost_per_watt = 65.0    # ₹65/W
+    hydro_cost_per_watt = 75.0   # ₹75/W
+    biomass_cost_per_watt = 80.0 # ₹80/W
 
-    # 1. Solar Photovoltaic for House
+    # 1. Solar Photovoltaic for House (calculated from actual panels built per house)
     solar_pr = 0.78
-    solar_kw = max(0.5, round(target_annual_kwh / (sunlight_hours * 365.0 * solar_pr), 2))
-    solar_annual_gen = round(solar_kw * sunlight_hours * 365.0 * solar_pr, 1)
+    target_solar_kw = max(0.5, round(target_annual_kwh / (sunlight_hours * 365.0 * solar_pr), 2))
+    panels_count = max(1, int(round((target_solar_kw * 1000.0) / panel_wattage)))
+    actual_built_kw = round((panels_count * panel_wattage) / 1000.0, 2)
+
+    solar_annual_gen = round(actual_built_kw * sunlight_hours * 365.0 * solar_pr, 1)
     solar_monthly_gen = round(solar_annual_gen / 12.0, 1)
     solar_daily_gen = round(solar_annual_gen / 365.0, 1)
     solar_lifetime_gen = round(solar_annual_gen * 25.0, 1)
 
-    # Panels built per house
-    panels_count = max(1, int(round((solar_kw * 1000.0) / panel_wattage)))
-    actual_built_kw = round((panels_count * panel_wattage) / 1000.0, 2)
-    required_roof_area = round(solar_kw * 75.0, 1)
+    required_roof_area = round(actual_built_kw * 75.0, 1)
     solar_feasible = roof_area >= required_roof_area
     solar_cf = round((sunlight_hours * solar_pr / 24.0) * 100.0, 1)
 
-    # Solar cost and Indian PM Surya Ghar subsidy
-    gross_solar_cost = round(solar_kw * 1000.0 * solar_cost_per_watt, 0)
-    if is_legacy_usd:
-        solar_subsidy = round(gross_solar_cost * 0.30, 0)
+    # Solar cost and Indian PM Surya Ghar Muft Bijli Yojana subsidy
+    gross_solar_cost = round(actual_built_kw * 1000.0 * solar_cost_per_watt, 0)
+    if actual_built_kw <= 1.2:
+        solar_subsidy = round(min(gross_solar_cost * 0.6, 30000.0), 0)
+    elif actual_built_kw <= 2.2:
+        solar_subsidy = round(min(gross_solar_cost * 0.5, 60000.0), 0)
     else:
-        # PM Surya Ghar Muft Bijli Yojana subsidy slab:
-        if solar_kw <= 1.2:
-            solar_subsidy = min(gross_solar_cost * 0.6, 30000.0)
-        elif solar_kw <= 2.2:
-            solar_subsidy = min(gross_solar_cost * 0.5, 60000.0)
-        else:
-            solar_subsidy = min(gross_solar_cost * 0.4, 78000.0)
+        solar_subsidy = round(min(gross_solar_cost * 0.4, 78000.0), 0)
 
     net_solar_cost = max(100.0, gross_solar_cost - solar_subsidy)
     solar_lcoe = round(net_solar_cost / max(1.0, solar_lifetime_gen), 2)
     solar_unit_savings_pct = round(max(0.0, ((tariff_rate - solar_lcoe) / max(0.01, tariff_rate)) * 100.0), 1)
+    monthly_solar_lcoe_cost = round(solar_monthly_gen * solar_lcoe, 2)
+    cost_for_current_usage_with_solar = round(monthly_kwh * solar_lcoe, 2)
 
     solar = _calculate_source_metrics(
         source_key='solar',
         label='Solar Energy',
-        recommended_kw=solar_kw,
+        recommended_kw=actual_built_kw,
         annual_generation_kwh=solar_annual_gen,
         monthly_bill=monthly_bill,
         annual_kwh=annual_kwh,
         tariff_rate=tariff_rate,
         cost_per_watt=solar_cost_per_watt,
-        incentive_rate=round(solar_subsidy / max(1.0, gross_solar_cost), 2),
-        co2_kg_per_kwh=0.820 if not is_legacy_usd else 0.709,
+        incentive_rate=round(solar_subsidy / max(1.0, gross_solar_cost), 4),
+        co2_kg_per_kwh=0.820,
         capacity_factor_pct=solar_cf,
-        unit_summary=f"{panels_count} Panels ({panel_wattage}W)",
+        unit_summary=f"{panels_count} Panels ({panel_wattage}W) • {actual_built_kw} kW",
         feasible=solar_feasible,
         feasibility_message=(
             f"Roof space is adequate (Needs ~{required_roof_area} sq.ft, Available: {int(round(roof_area))} sq.ft)"
@@ -237,6 +243,7 @@ def compute_all_energy_sources(data):
         extra_fields={
             'panels_count': panels_count,
             'panel_wattage': panel_wattage,
+            'target_solar_kw': target_solar_kw,
             'actual_built_kw': actual_built_kw,
             'required_roof_area': required_roof_area,
             'roof_adequate': solar_feasible,
@@ -247,6 +254,8 @@ def compute_all_energy_sources(data):
             'solar_coverage_pct': round((solar_annual_gen / max(1.0, annual_kwh)) * 100.0, 1),
             'solar_lcoe_per_kwh': solar_lcoe,
             'solar_cost_per_unit_savings_pct': solar_unit_savings_pct,
+            'monthly_solar_lcoe_cost': monthly_solar_lcoe_cost,
+            'cost_for_current_usage_with_solar': cost_for_current_usage_with_solar,
             'solar_subsidy': solar_subsidy,
             'gross_solar_cost': gross_solar_cost,
             'net_solar_cost': net_solar_cost,
@@ -272,7 +281,7 @@ def compute_all_energy_sources(data):
         tariff_rate=tariff_rate,
         cost_per_watt=wind_cost_per_watt,
         incentive_rate=0.30,
-        co2_kg_per_kwh=0.820 if not is_legacy_usd else 0.709,
+        co2_kg_per_kwh=0.820,
         capacity_factor_pct=round(wind_cf * 100.0, 1),
         unit_summary=f"{turbines_needed} Turbine(s) ({rotor_diameter:.1f}m Rotor)",
         feasible=wind_feasible,
@@ -306,7 +315,7 @@ def compute_all_energy_sources(data):
         tariff_rate=tariff_rate,
         cost_per_watt=hydro_cost_per_watt,
         incentive_rate=0.30,
-        co2_kg_per_kwh=0.820 if not is_legacy_usd else 0.709,
+        co2_kg_per_kwh=0.820,
         capacity_factor_pct=round(hydro_cf * 100.0, 1),
         unit_summary=f"{site_hydro_kw} kW Stream Potential",
         feasible=hydro_feasible,
@@ -341,7 +350,7 @@ def compute_all_energy_sources(data):
         tariff_rate=tariff_rate,
         cost_per_watt=biomass_cost_per_watt,
         incentive_rate=0.30,
-        co2_kg_per_kwh=0.720 if not is_legacy_usd else 0.650,
+        co2_kg_per_kwh=0.720,
         capacity_factor_pct=round(biomass_cf * 100.0, 1),
         unit_summary=f"{int(round(daily_feedstock))} kg/day ({daily_potential_kwh} kWh/d)",
         feasible=biomass_feasible,
@@ -687,13 +696,42 @@ def create_app(config_class=Config):
     # Initialize extensions
     db.init_app(app)
 
-    # Automatically create tables if not existing on first request/startup
-    with app.app_context():
+    # Automatically create tables and seed demo data if empty
+    db_state = {'initialized': False}
+
+    def _ensure_db_ready():
+        if db_state['initialized']:
+            return
         try:
             db.create_all()
             _ensure_saved_calculation_columns()
+            from init_db import seed_initial_data
+            seed_initial_data()
+            db_state['initialized'] = True
         except Exception as e:
-            print(f"[Warning] db.create_all() error: {e}")
+            db.session.rollback()
+            print(f"[Warning] Database initialization error: {e}")
+
+    with app.app_context():
+        _ensure_db_ready()
+
+    @app.before_request
+    def ensure_db_before_request():
+        g.current_user = None
+        if request.endpoint == 'static':
+            return
+        if not db_state['initialized']:
+            _ensure_db_ready()
+        if 'user_id' in session:
+            try:
+                user = db.session.get(User, session['user_id'])
+                if user is None:
+                    session.clear()
+                else:
+                    g.current_user = user
+            except Exception:
+                db.session.rollback()
+                g.current_user = None
 
     # Authentication helper decorator
     def login_required(f):
@@ -710,15 +748,20 @@ def create_app(config_class=Config):
     # Context processor to inject global variables into templates
     @app.context_processor
     def inject_globals():
-        current_user = None
-        if 'user_id' in session:
-            current_user = db.session.get(User, session['user_id'])
-        
+        current_user = getattr(g, 'current_user', None)
+        if current_user is None and 'user_id' in session:
+            try:
+                current_user = db.session.get(User, session['user_id'])
+            except Exception:
+                db.session.rollback()
+                current_user = None
+
         # Fast cached aggregate counts for nav badges or footers
         try:
             total_members = User.query.count()
             total_projects = Project.query.count()
         except Exception:
+            db.session.rollback()
             total_members = 0
             total_projects = 0
 
@@ -973,9 +1016,9 @@ def create_app(config_class=Config):
             )
 
             msg = FeedbackMessage(
-                name=user_name,
-                email=user_email,
-                subject=f"Solar Feasibility & Awareness Proposal - {house_no} ({bescom_id})",
+                name=user_name[:100],
+                email=user_email[:120],
+                subject=f"Solar Feasibility & Awareness Proposal - {house_no} ({bescom_id})"[:150],
                 category='BESCOM Solar Awareness Proposal',
                 message=proposal_text,
                 status='New'
@@ -985,7 +1028,7 @@ def create_app(config_class=Config):
             calc = SavedCalculation(
                 user_id=user_id,
                 energy_source='Solar (BESCOM)',
-                source_details=f"House {house_no} | BESCOM ID: {bescom_id} | {report['solar_kw']} kW (₹{report['annual_savings']:,.0f}/yr saved)",
+                source_details=f"House {house_no} | BESCOM ID: {bescom_id} | {report['solar_kw']} kW (₹{report['annual_savings']:,.0f}/yr saved)"[:255],
                 monthly_bill=report['monthly_bill'],
                 monthly_kwh=report['monthly_kwh'],
                 tariff_rate=report['effective_bescom_tariff'],
@@ -1319,25 +1362,36 @@ def create_app(config_class=Config):
                 flash('Passwords do not match.', 'danger')
                 return render_template('register.html', form_data=request.form)
 
-            existing_user = User.query.filter_by(email=email).first()
-            if existing_user:
+            try:
+                existing_user = User.query.filter_by(email=email).first()
+                if existing_user:
+                    flash('An account with this email address already exists. Please log in.', 'warning')
+                    return redirect(url_for('login'))
+
+                user = User(
+                    name=name[:100],
+                    email=email[:120],
+                    location=(location or 'Green Valley Community')[:100],
+                    energy_interest=(energy_interest or 'Rooftop Solar & Energy Efficiency')[:100],
+                    role='member'
+                )
+                user.set_password(password)
+                db.session.add(user)
+                db.session.commit()
+            except IntegrityError:
+                db.session.rollback()
                 flash('An account with this email address already exists. Please log in.', 'warning')
                 return redirect(url_for('login'))
-
-            user = User(
-                name=name,
-                email=email,
-                location=location or 'Green Valley Community',
-                energy_interest=energy_interest,
-                role='member'
-            )
-            user.set_password(password)
-            db.session.add(user)
-            db.session.commit()
+            except Exception as e:
+                db.session.rollback()
+                app.logger.exception("Registration database error: %s", e)
+                flash('Unable to complete registration right now due to a database error. Please try again.', 'danger')
+                return render_template('register.html', form_data=request.form)
 
             session['user_id'] = user.id
             session['user_name'] = user.name
             session['user_email'] = user.email
+            session['user_role'] = user.role
 
             flash(f'Welcome to the Community Renewable Energy Portal, {user.name}! Your account has been created.', 'success')
             return redirect(url_for('index'))
@@ -1358,7 +1412,14 @@ def create_app(config_class=Config):
                 flash('Please provide both email and password.', 'danger')
                 return render_template('login.html', email=email)
 
-            user = User.query.filter_by(email=email).first()
+            try:
+                user = User.query.filter_by(email=email).first()
+            except Exception as e:
+                db.session.rollback()
+                app.logger.exception("Login database error: %s", e)
+                flash('Unable to connect to the database right now. Please try again.', 'danger')
+                return render_template('login.html', email=email)
+
             if not user or not user.check_password(password):
                 flash('Invalid email or password. Please verify and try again.', 'danger')
                 return render_template('login.html', email=email)
@@ -1415,6 +1476,11 @@ def create_app(config_class=Config):
 
     @app.errorhandler(500)
     def internal_server_error(e):
+        app.logger.exception("Unhandled 500 error: %s", e)
+        try:
+            db.session.rollback()
+        except Exception:
+            pass
         return render_template('500.html'), 500
 
     return app

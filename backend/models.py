@@ -100,7 +100,7 @@ class SavedCalculation(db.Model):
     source_details = db.Column(db.String(255), nullable=True)
     monthly_bill = db.Column(db.Float, nullable=False)
     monthly_kwh = db.Column(db.Float, nullable=False)
-    tariff_rate = db.Column(db.Float, default=0.15)
+    tariff_rate = db.Column(db.Float, default=7.50)
     roof_area_sqft = db.Column(db.Float, default=500.0)
     sunlight_hours = db.Column(db.Float, default=5.0)
     recommended_kw = db.Column(db.Float, nullable=False)

@@ -7,6 +7,7 @@ import sys
 import os
 import importlib.util
 
+
 class PurePythonFinder:
     def find_spec(self, fullname, path, target=None):
         if fullname.startswith('sqlalchemy'):
@@ -16,5 +17,6 @@ class PurePythonFinder:
                     return importlib.util.spec_from_file_location(fullname, py_file)
         return None
 
-if not any(isinstance(f, PurePythonFinder) for f in sys.meta_path):
+
+if os.name == 'nt' and not any(isinstance(f, PurePythonFinder) for f in sys.meta_path):
     sys.meta_path.insert(0, PurePythonFinder())

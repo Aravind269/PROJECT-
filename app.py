@@ -27,6 +27,7 @@ from flask import (
     flash, session, jsonify, g, abort
 )
 from sqlalchemy import inspect, text
+from sqlalchemy.exc import IntegrityError
 from config import Config
 from models import (
     db, User, Project, CommunityPost, PostComment,
@@ -687,13 +688,42 @@ def create_app(config_class=Config):
     # Initialize extensions
     db.init_app(app)
 
-    # Automatically create tables if not existing on first request/startup
-    with app.app_context():
+    # Automatically create tables and seed demo data if empty
+    db_state = {'initialized': False}
+
+    def _ensure_db_ready():
+        if db_state['initialized']:
+            return
         try:
             db.create_all()
             _ensure_saved_calculation_columns()
+            from init_db import seed_initial_data
+            seed_initial_data()
+            db_state['initialized'] = True
         except Exception as e:
-            print(f"[Warning] db.create_all() error: {e}")
+            db.session.rollback()
+            print(f"[Warning] Database initialization error: {e}")
+
+    with app.app_context():
+        _ensure_db_ready()
+
+    @app.before_request
+    def ensure_db_before_request():
+        g.current_user = None
+        if request.endpoint == 'static':
+            return
+        if not db_state['initialized']:
+            _ensure_db_ready()
+        if 'user_id' in session:
+            try:
+                user = db.session.get(User, session['user_id'])
+                if user is None:
+                    session.clear()
+                else:
+                    g.current_user = user
+            except Exception:
+                db.session.rollback()
+                g.current_user = None
 
     # Authentication helper decorator
     def login_required(f):
@@ -710,15 +740,20 @@ def create_app(config_class=Config):
     # Context processor to inject global variables into templates
     @app.context_processor
     def inject_globals():
-        current_user = None
-        if 'user_id' in session:
-            current_user = db.session.get(User, session['user_id'])
-        
+        current_user = getattr(g, 'current_user', None)
+        if current_user is None and 'user_id' in session:
+            try:
+                current_user = db.session.get(User, session['user_id'])
+            except Exception:
+                db.session.rollback()
+                current_user = None
+
         # Fast cached aggregate counts for nav badges or footers
         try:
             total_members = User.query.count()
             total_projects = Project.query.count()
         except Exception:
+            db.session.rollback()
             total_members = 0
             total_projects = 0
 
@@ -973,9 +1008,9 @@ def create_app(config_class=Config):
             )
 
             msg = FeedbackMessage(
-                name=user_name,
-                email=user_email,
-                subject=f"Solar Feasibility & Awareness Proposal - {house_no} ({bescom_id})",
+                name=user_name[:100],
+                email=user_email[:120],
+                subject=f"Solar Feasibility & Awareness Proposal - {house_no} ({bescom_id})"[:150],
                 category='BESCOM Solar Awareness Proposal',
                 message=proposal_text,
                 status='New'
@@ -985,7 +1020,7 @@ def create_app(config_class=Config):
             calc = SavedCalculation(
                 user_id=user_id,
                 energy_source='Solar (BESCOM)',
-                source_details=f"House {house_no} | BESCOM ID: {bescom_id} | {report['solar_kw']} kW (₹{report['annual_savings']:,.0f}/yr saved)",
+                source_details=f"House {house_no} | BESCOM ID: {bescom_id} | {report['solar_kw']} kW (₹{report['annual_savings']:,.0f}/yr saved)"[:255],
                 monthly_bill=report['monthly_bill'],
                 monthly_kwh=report['monthly_kwh'],
                 tariff_rate=report['effective_bescom_tariff'],
@@ -1319,25 +1354,36 @@ def create_app(config_class=Config):
                 flash('Passwords do not match.', 'danger')
                 return render_template('register.html', form_data=request.form)
 
-            existing_user = User.query.filter_by(email=email).first()
-            if existing_user:
+            try:
+                existing_user = User.query.filter_by(email=email).first()
+                if existing_user:
+                    flash('An account with this email address already exists. Please log in.', 'warning')
+                    return redirect(url_for('login'))
+
+                user = User(
+                    name=name[:100],
+                    email=email[:120],
+                    location=(location or 'Green Valley Community')[:100],
+                    energy_interest=(energy_interest or 'Rooftop Solar & Energy Efficiency')[:100],
+                    role='member'
+                )
+                user.set_password(password)
+                db.session.add(user)
+                db.session.commit()
+            except IntegrityError:
+                db.session.rollback()
                 flash('An account with this email address already exists. Please log in.', 'warning')
                 return redirect(url_for('login'))
-
-            user = User(
-                name=name,
-                email=email,
-                location=location or 'Green Valley Community',
-                energy_interest=energy_interest,
-                role='member'
-            )
-            user.set_password(password)
-            db.session.add(user)
-            db.session.commit()
+            except Exception as e:
+                db.session.rollback()
+                app.logger.exception("Registration database error: %s", e)
+                flash('Unable to complete registration right now due to a database error. Please try again.', 'danger')
+                return render_template('register.html', form_data=request.form)
 
             session['user_id'] = user.id
             session['user_name'] = user.name
             session['user_email'] = user.email
+            session['user_role'] = user.role
 
             flash(f'Welcome to the Community Renewable Energy Portal, {user.name}! Your account has been created.', 'success')
             return redirect(url_for('index'))
@@ -1358,7 +1404,14 @@ def create_app(config_class=Config):
                 flash('Please provide both email and password.', 'danger')
                 return render_template('login.html', email=email)
 
-            user = User.query.filter_by(email=email).first()
+            try:
+                user = User.query.filter_by(email=email).first()
+            except Exception as e:
+                db.session.rollback()
+                app.logger.exception("Login database error: %s", e)
+                flash('Unable to connect to the database right now. Please try again.', 'danger')
+                return render_template('login.html', email=email)
+
             if not user or not user.check_password(password):
                 flash('Invalid email or password. Please verify and try again.', 'danger')
                 return render_template('login.html', email=email)
@@ -1415,6 +1468,11 @@ def create_app(config_class=Config):
 
     @app.errorhandler(500)
     def internal_server_error(e):
+        app.logger.exception("Unhandled 500 error: %s", e)
+        try:
+            db.session.rollback()
+        except Exception:
+            pass
         return render_template('500.html'), 500
 
     return app
